@@ -51,8 +51,8 @@
 - **Commit:** `ed246b4`
 - **Work:** Reviewed Team B's SRS v0.5 and recorded 15 findings: one severe,
   nine moderate and five minor.
-- **Evidence:** `worklogs/individual/jean-baptiste-simon/Team_B_SRS_Review_Report.md`
-- **Review issue:** `https://github.com/bhsei/26B/issues/2`
+- **Evidence:** [Team_B_SRS_Review_Report.md](Team_B_SRS_Review_Report.md)
+- **Review issue:** [bhsei/26B#2](https://github.com/bhsei/26B/issues/2)
 - **Result:** Revision recommended before Team B freezes its SRS v1.0 baseline.
 
 ## 2026-11-02
@@ -162,3 +162,21 @@
 - **Next action:** Commit the implementation in small coherent batches,
   push `dev`, execute the manual Android/API flow, capture Docker and HTTP
   evidence, and update this worklog and the planning records with commit IDs.
+
+## 2026-11-30
+
+### Team E DSD peer review
+
+- **Task:** Cross-team design-document review
+- **Work:** Reviewed Team E's DēGlitch Design Specification Document v1.0
+  against the document's own architecture, data-flow, runtime, data, interface,
+  UX and handoff expectations. Recorded 14 findings: one severe, nine moderate
+  and four minor. The main concerns are the undefined authorized profile
+  mapping, incomplete ranking measurement/comparison rules, profile lifecycle
+  and import gaps, missing Core screen reachability/layouts, and incomplete
+  screen handoff contracts.
+- **Evidence:** [Team_E_DSD_Review_Report.md](Team_E_DSD_Review_Report.md)
+- **Review issue:** [bhsei/26E#5](https://github.com/bhsei/26E/issues/5)
+- **Result:** Revision recommended before the DSD is used as the implementation
+  and testing handoff baseline. Team E's response and Team A verification remain
+  pending.
