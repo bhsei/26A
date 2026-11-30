@@ -6,7 +6,7 @@
 **Version reviewed:** v1.0 (25 November 2026), repository `bhsei/26E`  
 **Review date:** 2026-11-30  
 **Prepared by:** Team A  
-**Review issue:** _to be added: link to the "Team A review of Team E - Design Specification Document v1.0 - Issue List" issue in bhsei/26E_
+**Review issue:** https://github.com/bhsei/26E/issues/5
 
 ## Review scope
 
