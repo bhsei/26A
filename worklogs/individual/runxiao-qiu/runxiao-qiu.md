@@ -160,3 +160,16 @@
   `src/backend/tests/seed.test.ts`, `src/backend/README.md` (Seed data)
 - **Result:** The default seed loads in about 1 s and the 1,000-card seed in
   about 3 s; typecheck and all 26 backend tests pass.
+
+## 2026-11-30
+
+### Team F SAD peer review
+
+- **Work:** Reviewed Team F's Architecture and Design Description v1.0
+  (`docs/design/design.md`, commit `c6d7e5d`) and recorded 14 findings: one
+  severe, eight moderate and five minor. The severe finding is that the owner
+  who records a damage charge can also resolve the borrower's dispute of it.
+- **Evidence:** `worklogs/individual/runxiao-qiu/Team_F_SAD_Review_Report.md`
+- **Review issue:** `https://github.com/bhsei/26F/issues/11`
+- **Result:** Revision recommended before Team F uses the document as the
+  baseline for further development, testing and the final demonstration.
