@@ -1,10 +1,10 @@
 # Software Requirements Specification
 ## For AdoptAJob
 
-Version 1.0
+Version 1.1
 Prepared by Runxiao Qiu, Nils Förg, Peter Richard Shekidele, Levis Bangoh, Jean-Baptiste Simon
 Software Engineering course, Team A (repository `bhsei/26A`)  
-2026-11-18
+2026-12-03
 
 ## Table of Contents
 <!-- TOC -->
@@ -45,6 +45,7 @@ Software Engineering course, Team A (repository `bhsei/26A`)
 | Team A | 2026-10-29 | Restructured all requirements to the R1 requirement template: added ID, Title, Rationale, Verification Method and More Information fields; renamed AC to Acceptance Criteria; moved constraint and cross-references from Priority to More Information; updated 1.5 and the introduction of Section 3 | 0.7 |
 | Team A | 2026-11-04 | Corrections from the Group F (bhsei/26A#1) and Team E (bhsei/26A#2) peer reviews of v0.7: REQ-SEC-004 raised to Must (F-07); REQ-COMP-001 privacy notice extended with controller, recipients, profiling and rights procedure (F-05); measurable acceptance criteria for REQ-MAINT-002 (F-08, A-11), REQ-OBS-003, REQ-REL-002 (slow-service case), REQ-FUNC-015, REQ-COMP-005, REQ-PORT-001 and REQ-AVAIL-001 (F-08); corrected REQ-ML-004 exclusion criterion (A-01); added aggregate-limit test to REQ-SEC-006 (A-08); added proxy review to REQ-COMP-004 and scope limits to 3.6.4, REQ-ML-001 and REQ-ML-007 (A-06, A-07); versioned references R5, R6 and R8 (A-10); team decisions: only Job Cards create matches, a like on a Company Card is a ranking signal only, each accepting recruiter gets a separate match and chat, and applications are for the match's Job Card (F-04; glossary, REQ-FUNC-012, 016, 017, 019, 021, 024, REQ-SEC-003, REQ-COMP-001); REQ-FUNC-003 split into company creation and membership (raised to Must) and REQ-FUNC-025 invitation code (Should) (F-03); opened Appendix B issues 5 to 13 for the review findings still to be decided | 0.8 |
 | Team A | 2026-11-18 | Graph store decisions: REQ-ML-008 adds a deletion step that runs before every rebuild attempt, independently of its outcome, with a forced-failure acceptance criterion (Group F F-01, Team E A-04); company sector removed from the graph (REQ-COMP-004 proxy review); deleted cards and card kind specified; closed Appendix B issue 7; R6 updated to database design v0.4 and R7 pointed to its section 7 (A-10) | 1.0 |
+| Team A | 2026-12-03 | Corrections from the Team B (bhsei/26A#4) peer review of the SAD: REQ-FUNC-016 and REQ-FUNC-017 state that each recruiter decides independently, so a decision removes the candidate only from that recruiter's list (A-13); assumption A5 lists Kotlin and Jetpack Compose instead of React Native and Expo (A-04); R6 updated to database design v0.7 (A-14); REQ-INT-007 and REQ-SEC-005 return 400 for malformed requests and 422 for invalid values (A-22); inactivity in REQ-COMP-001 means no successful sign-in (A-27, Appendix B issue 8); iOS moved out of scope because the app is native Android (REQ-PORT-001, A1, 1.2, 2.6) | 1.1 |
 
 ## 1. Introduction
 
@@ -56,7 +57,7 @@ This SRS defines what AdoptAJob shall do and the qualities it shall have. It is 
 
 **In scope (v1.0):** account management for candidates and recruiters, recruiter card builder, swipe feed, flags, adaptive ranking, matching, in-app chat, simple application submission.
 
-**Out of scope (v1.0):** payment or premium plans, web client, video interviews, integration with external job boards (LinkedIn, etc.), push notifications outside the app, recruiter analytics dashboards, administrator user interface and moderation tools beyond storing reports, password reset and email verification, undoing a swipe, a candidate view of liked cards and their status, blocking users, multi-language UI (English only).
+**Out of scope (v1.0):** payment or premium plans, web client, iOS app, video interviews, integration with external job boards (LinkedIn, etc.), push notifications outside the app, recruiter analytics dashboards, administrator user interface and moderation tools beyond storing reports, password reset and email verification, undoing a swipe, a candidate view of liked cards and their status, blocking users, multi-language UI (English only).
 
 v1.0 is an academic product demonstrated with synthetic data (A2). The compliance requirements in 3.4 still apply so that the product could be operated with real users without redesign.
 
@@ -108,7 +109,7 @@ v1.0 is an academic product demonstrated with synthetic data (A2). The complianc
 | R3 | Web Content Accessibility Guidelines (WCAG) 2.1 | W3C | 2018-06-05 | https://www.w3.org/TR/WCAG21/ | Normative (REQ-INT-004) |
 | R4 | OpenAPI Specification 3.x | OpenAPI Initiative | 3.0 or later | https://spec.openapis.org/oas/ | Normative (REQ-INT-005) |
 | R5 | Architecture Design | Team A | v1.0, commit `d941876` (2026-10-18) | `docs/design/Architecture_Design.md` | Informative |
-| R6 | Database Design (PostgreSQL model and Neo4j projection) | Team A | v0.4 (2026-11-18) | `docs/design/database.md` | Informative |
+| R6 | Database Design (PostgreSQL model and Neo4j projection) | Team A | v0.7 (2026-12-03) | `docs/design/database.md` | Informative |
 | R7 | Neo4j Mapping | Team A | Section 7 of R6 | `docs/design/database.md` | Informative |
 | R8 | API contract | Team A | 0.1.0, commit `2aa078c` (2026-10-18) | `docs/design/openapi.yaml` | Informative |
 | R9 | Project plan and Gantt chart | Team A | Current <!-- TODO A-10: plans/ holds only BACKLOG.md and CHANGELOG.md; add the plan/Gantt or update this reference, then record its commit --> | `plans/` | Informative |
@@ -117,7 +118,7 @@ v1.0 is an academic product demonstrated with synthetic data (A2). The complianc
 Section 2 gives the product context, users and constraints. Section 3 contains the verifiable requirements, written with the requirement template of R1. Section 4 summarises the verification method, test artifact and status of every requirement. Section 5 holds non-normative material and open issues.
 
 **Conventions:**
-- "shall" is used for Must requirements, "should" for Should requirements and "may" for Could requirements. A requirement with a split priority (REQ-PORT-001) uses the verb that matches each part.
+- "shall" is used for Must requirements, "should" for Should requirements and "may" for Could requirements.
 - Requirement ID format: `REQ-[AREA]-[NNN]`, where AREA ∈ {FUNC, INT, PERF, SEC, REL, AVAIL, OBS, COMP, INST, BUILD, MAINT, PORT, COST, DEAD, POC, ML}. IDs are never reused, including retired IDs (REQ-CM-001). A requirement whose intent changes gets a `-v2` suffix; clarifications, priority changes and acceptance-criteria refinements keep the ID. Every change is listed in the Revision History.
 - Requirements are grouped by topic, so IDs within a section are not always consecutive.
 - This file lives in `docs/requirements/SRS.md`. Every change is a separate commit: `W<week> - SRS v<x.y>; <description>`.
@@ -164,11 +165,11 @@ flowchart LR
 UI language is English. Basic accessibility (text contrast, readable font sizes, alternatives to swipe gestures) is required, see 3.1.1.
 
 ### 2.5 Assumptions and Dependencies
-- **A1:** Users have an Android 10+ smartphone with internet access. Impact if false: the app may not run; iOS is best effort.
+- **A1:** Users have an Android 10+ smartphone with internet access. Impact if false: the app does not run.
 - **A2:** Demo data (companies, cards, candidates) will be synthetic, so no real recruiter is required for v1.0.
 - **A3:** A match requires a candidate like and a recruiter accept. Candidates are the only users who swipe; recruiters review interested candidates and accept or decline them.
 - **A4:** Free hosting (or a team laptop with Docker) is available for demos. Impact if false: demo runs locally only.
-- **A5:** Open-source libraries (React Native, Expo, Node.js, Python, PostgreSQL, Neo4j Community Edition) remain available under their current licences.
+- **A5:** Open-source libraries (Kotlin, Jetpack Compose, Node.js, Python, PostgreSQL, Neo4j Community Edition) remain available under their current licences.
 
 ### 2.6 Apportioning of Requirements
 
@@ -177,8 +178,8 @@ UI language is English. Basic accessibility (text contrast, readable font sizes,
 | REQ-FUNC-001 to 006, 008, 009, 011 to 015, 025; REQ-INT-001 to 003, 005, 007; REQ-SEC-*; REQ-REL-001, 002; REQ-OBS-003; REQ-COMP-001, 004; REQ-INST-*; REQ-BUILD-*; REQ-POC-001 | Backend API, mobile app | Iteration 1 (MVP) |
 | REQ-FUNC-016 to 020; REQ-INT-006; REQ-ML-001 to 006; REQ-PERF-*; REQ-OBS-001, 002; REQ-COMP-002, 003 | Backend API, matching service, mobile app | Iteration 2 |
 | REQ-ML-007, 008 (Neo4j graph store and harmonization pipeline) | Matching service, graph store | Iteration 2 |
-| REQ-FUNC-007, 010, 021 to 024; REQ-INT-004; REQ-AVAIL-001; REQ-PORT-001 (iOS) | Backend API, mobile app | Iteration 3 |
-| REQ-COMP-005, REQ-MAINT-*, REQ-COST-001, REQ-DEAD-001, REQ-PORT-001 (Android) | Whole project | All iterations |
+| REQ-FUNC-007, 010, 021 to 024; REQ-INT-004; REQ-AVAIL-001 | Backend API, mobile app | Iteration 3 |
+| REQ-COMP-005, REQ-MAINT-*, REQ-COST-001, REQ-DEAD-001, REQ-PORT-001 | Whole project | All iterations |
 
 In Iteration 1, before REQ-ML-001 is available, the feed (REQ-FUNC-011) is ordered by the fallback rule of REQ-REL-002 (most recently published first).
 
@@ -271,9 +272,9 @@ No hardware interface requirements in v1.0. Card images and CV files are selecte
 - Statement: All API errors should return an appropriate HTTP status code and a JSON body `{ "code": string, "message": string }`.
 - Rationale: A single error format lets the app show consistent messages (REQ-INT-003) and lets tests check failures without parsing free text.
 - Priority: Should
-- Acceptance Criteria: Invalid input returns 400, missing or invalid token returns 401, forbidden resource returns 403, unknown resource returns 404, too many requests returns 429, each with the defined body.
+- Acceptance Criteria: A malformed request (invalid JSON or identifier format) returns 400, missing required fields or invalid values return 422, missing or invalid token returns 401, forbidden resource returns 403, unknown resource returns 404, too many requests returns 429, each with the defined body.
 - Verification Method: Test. Artifact: TC-INT-007 (Section 4).
-- More Information: Status codes produced by REQ-SEC-002 (401), REQ-SEC-003 (403/404), REQ-SEC-005 (400) and REQ-SEC-006 (429).
+- More Information: Status codes produced by REQ-SEC-002 (401), REQ-SEC-003 (403/404), REQ-SEC-005 (400/422) and REQ-SEC-006 (429).
 
 ### 3.2 Functions
 
@@ -493,7 +494,9 @@ No hardware interface requirements in v1.0. Card images and CV files are selecte
 - Statement: The system shall show the recruiters of a company, for each of the company's Job Cards, the list of candidates who liked it, with each candidate's background summary.
 - Rationale: The recruiter makes the match decision (A3, REQ-ML-006) and needs the list of interested candidates with enough background to judge them.
 - Priority: Must
-- Acceptance Criteria: The list contains exactly the candidates who liked the card and have not been accepted or declined yet.
+- Acceptance Criteria:
+  - Each recruiter's list contains exactly the candidates who liked the card and whom that recruiter has not accepted or declined yet.
+  - When one recruiter accepts or declines a candidate, the candidate stays on the lists of the company's other recruiters.
 - Verification Method: Test. Artifact: TC-FUNC-016 (Section 4).
 - More Information: Visibility rule: REQ-SEC-003. Decision: REQ-FUNC-017. Fields shown and end of access: Appendix B, issue 5.
 
@@ -505,7 +508,7 @@ No hardware interface requirements in v1.0. Card images and CV files are selecte
 - Rationale: A match needs consent from both sides (A3); recruiter acceptance stops every candidate who liked a card from contacting the recruiter.
 - Priority: Must
 - Acceptance Criteria:
-  - After accept, the match appears in the match lists of the candidate and of the accepting recruiter; after decline, the candidate is not notified and is removed from the list.
+  - After accept, the match appears in the match lists of the candidate and of the accepting recruiter; after decline, the candidate is not notified and is removed from that recruiter's list.
   - When two recruiters of the same company accept the same candidate for the same Job Card, the candidate's match list shows two matches, one with each recruiter, each with its own chat.
   - No match can be created from a like on a Company Card.
 - Verification Method: Test. Artifact: TC-FUNC-017 (Section 4).
@@ -671,7 +674,7 @@ No hardware interface requirements in v1.0. Card images and CV files are selecte
 - Statement: The API shall validate all inputs (type, length, format) and use parameterised queries.
 - Rationale: Unvalidated input is the main cause of injection attacks and corrupted data.
 - Priority: Must
-- Acceptance Criteria: Requests with invalid types, missing fields or oversized values are rejected with 400 and do not alter data.
+- Acceptance Criteria: Requests with invalid types, missing fields or oversized values are rejected with 400 or 422, as defined in REQ-INT-007, and do not alter data.
 - Verification Method: Test. Artifact: TC-SEC-005 (Section 4).
 - More Information: Error response: REQ-INT-007.
 
@@ -780,7 +783,7 @@ No hardware interface requirements in v1.0. Card images and CV files are selecte
 
 - ID: REQ-COMP-001
 - Title: Privacy notice and consent
-- Statement: At registration, the app shall display a privacy notice stating: the identity and contact details of the data controller; which personal data is collected, why, on which legal basis, and how long it is kept; the recipients of the data (recruiters of the companies whose Job Cards the candidate liked, REQ-SEC-003); that cards are ranked automatically from the candidate's background and swipes (REQ-ML-001, REQ-ML-007) while match decisions are always made by a recruiter (REQ-ML-006); and how users exercise their rights (in-app export and deletion, REQ-COMP-002, REQ-FUNC-004, and the controller contact for other requests). The app shall require the user to accept it before the account is created. Personal data shall be kept only for these periods: account data until the account is deleted or has been inactive for 12 months, after which it is deleted as in REQ-FUNC-004; CVs until the match ends or the account is deleted; reports for 12 months after creation.
+- Statement: At registration, the app shall display a privacy notice stating: the identity and contact details of the data controller; which personal data is collected, why, on which legal basis, and how long it is kept; the recipients of the data (recruiters of the companies whose Job Cards the candidate liked, REQ-SEC-003); that cards are ranked automatically from the candidate's background and swipes (REQ-ML-001, REQ-ML-007) while match decisions are always made by a recruiter (REQ-ML-006); and how users exercise their rights (in-app export and deletion, REQ-COMP-002, REQ-FUNC-004, and the controller contact for other requests). The app shall require the user to accept it before the account is created. Personal data shall be kept only for these periods: account data until the account is deleted or has been inactive for 12 months (no successful sign-in), after which it is deleted as in REQ-FUNC-004; CVs until the match ends or the account is deleted; reports for 12 months after creation.
 - Rationale: The GDPR (Articles 13 and 21 to 22) requires telling users who is responsible for their data, what is processed, why, on which legal basis, for how long, who receives it, whether profiling is used and how to exercise their rights, and keeping data no longer than needed (C3).
 - Priority: Must
 - Acceptance Criteria: Registration cannot be completed without ticking the acceptance checkbox; inspection of the notice finds each item listed in the statement, including the retention periods; the notice is reachable from the profile screen; a cleanup run on synthetic data with shifted timestamps deletes the inactive accounts, the CVs of ended matches and the old reports, and nothing else.
@@ -924,12 +927,12 @@ No reusability requirements in v1.0.
 
 - ID: REQ-PORT-001
 - Title: Mobile platforms
-- Statement: The app shall run on Android 10 or higher; it may run on iOS 15 or higher.
-- Rationale: Most target users have Android phones (A1), and Android can be tested without paid hardware or developer accounts (C2); iOS is welcome but not guaranteed.
-- Priority: Must (Android), Could (iOS)
-- Acceptance Criteria: On an Android 10 device or emulator, a tester completes the main user flows of Appendix A (candidate and recruiter) without crashes or blocked screens; if an iOS 15 simulator is available, the same flows are run on it and the result is recorded.
+- Statement: The app shall run on Android 10 or higher.
+- Rationale: Most target users have Android phones (A1), and Android can be tested without paid hardware or developer accounts (C2).
+- Priority: Must
+- Acceptance Criteria: On an Android 10 device or emulator, a tester completes the main user flows of Appendix A (candidate and recruiter) without crashes or blocked screens.
 - Verification Method: Demonstration. Artifact: TC-PORT-001 (Section 4).
-- More Information: Assumption A1. Constraint C2. Android in all iterations, iOS in Iteration 3 (2.6).
+- More Information: Assumption A1. Constraint C2. iOS is out of scope (1.2).
 
 #### 3.5.7 Cost
 **REQ-COST-001: Zero budget**
@@ -1184,7 +1187,7 @@ Methods: **T** = Test (automated or manual), **A** = Analysis, **I** = Inspectio
 | 5 | Define the candidate background fields shown to recruiters in the interested-candidates list, and when a recruiter's access to a candidate's data ends (after a decline, an unmatch or the candidate's account deletion) (Team E A-02). | Team | Open | Affects REQ-SEC-003, REQ-FUNC-016. |
 | 6 | Decide what minimal record, if any, remains of a deleted account so the other party of a match sees "Account deleted", consistently with the removal of the user's identifier within 24 hours (Team E A-03). | Team | Open | Affects REQ-FUNC-004, REQ-FUNC-019. |
 | 7 | Define a graph deletion mechanism (targeted deletion or exclusion at query time) that removes a deleted account from the graph store within 24 hours even when full rebuilds fail, with its retry interval and alert threshold (Group F F-01, Team E A-04). | Runxiao Qiu, Levis | Closed | REQ-ML-008: targeted deletion of candidates missing from PostgreSQL before every rebuild attempt, independent of its outcome; runs on every synchronisation run (at most 15 min apart); a failed deletion is logged as an error and retried at the next run; verified with every rebuild forced to fail. |
-| 8 | Define the activity event and timestamp used for the 12-month inactivity rule, the process that runs the cleanup, and any data exempt from it (Team E A-05). | Team | Open | Affects REQ-COMP-001, REQ-FUNC-004. |
+| 8 | Define the activity event and timestamp used for the 12-month inactivity rule, the process that runs the cleanup, and any data exempt from it (Team E A-05). | Team | Open | Decided: the activity event is the last successful sign-in (REQ-COMP-001). Still open: the process that runs the cleanup and any exempt data. Affects REQ-COMP-001, REQ-FUNC-004. |
 | 9 | Define the categories included in and excluded from the personal-data export, including CVs, reports, flags and the other party's messages (Team E A-09). | Team | Open | Affects REQ-COMP-002, REQ-FUNC-021. |
 | 10 | Decide upload security for card images and CVs: content-based file validation, malware scanning or documented risk acceptance (C2), secure storage, and which users may download each file (Group F F-06). | Team | Open | Affects REQ-FUNC-008, REQ-FUNC-021, REQ-SEC-005. |
 | 11 | Resolve Iteration 1 requirements whose acceptance criteria depend on Iteration 2 or 3 features (REQ-FUNC-004, 009, 012, 014, 015, REQ-INT-001, REQ-SEC-003): move them, split their criteria per iteration, or define MVP behaviour (Group F F-02). | Team | Open | Affects 2.6 and the listed requirements. |
