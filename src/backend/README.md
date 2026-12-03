@@ -30,6 +30,8 @@ Run from the repository root unless stated otherwise.
    POSTGRES_PASSWORD=<your-local-password>
    POSTGRES_PORT=5432
    DATABASE_URL=postgresql://adoptajob:<your-local-password>@localhost:5432/adoptajob?schema=public
+   JWT_SECRET=<at-least-32-random-characters>
+   MATCHING_SERVICE_API_KEY=<at-least-16-random-characters>
    ```
 
    Docker Compose reads the `POSTGRES_*` values and Prisma reads
@@ -81,6 +83,19 @@ Run from the repository root unless stated otherwise.
 | `npm run build` | Compile TypeScript to `dist/`. |
 | `npm run typecheck` | Type-check `src/`, then `prisma/` (seed) and `tests/` without emitting files. |
 | `npm test` | Run backend tests. |
+
+## Read-only role for the matching service
+
+The migrations create the `matching_readonly` role, which can only read the
+data used for ranking. It cannot sign in until you give it a local password:
+
+```bash
+docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\password matching_readonly" -c "ALTER ROLE matching_readonly LOGIN"'
+```
+
+Then use `matching_readonly` and that password in `MATCHING_DATABASE_URL`.
+`docker-compose.yml` still passes the backend's own account to the matching
+service; changing it is pending.
 
 ## Seed data
 
