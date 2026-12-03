@@ -90,10 +90,16 @@ classDiagram
     UQ candidate_id + card_id
     UQ candidate_id + idempotency_key
   }
+  class recruiter_decisions {
+    uuid swipe_id PK FK
+    uuid recruiter_id PK FK
+    recruiter_decision decision
+    timestamptz decided_at
+  }
   class matches {
     uuid id PK
-    uuid candidate_id FK
-    uuid recruiter_id FK
+    uuid candidate_id FK ?
+    uuid recruiter_id FK ?
     uuid card_id FK
     timestamptz created_at
     timestamptz ended_at ?
@@ -199,8 +205,10 @@ classDiagram
   tags "1" *-- "0..*" card_tags : tag_id
   users "1" *-- "0..*" swipes : candidate_id
   cards "1" *-- "0..*" swipes : card_id
-  users "1" *-- "0..*" matches : candidate_id
-  users "1" *-- "0..*" matches : recruiter_id
+  swipes "1" *-- "0..*" recruiter_decisions : swipe_id
+  users "1" *-- "0..*" recruiter_decisions : recruiter_id
+  users "0..1" o-- "0..*" matches : candidate_id
+  users "0..1" o-- "0..*" matches : recruiter_id
   cards "1" *-- "0..*" matches : card_id
   matches "1" *-- "0..*" messages : match_id
   users "1" *-- "0..*" messages : sender_id
@@ -216,6 +224,7 @@ classDiagram
   cards ..> contract_type
   swipes ..> swipe_action
   swipes ..> recruiter_decision
+  recruiter_decisions ..> recruiter_decision
   reports ..> report_target
 
   %% Standalone table: no foreign keys, so it holds no link to a user.
