@@ -5,29 +5,51 @@ from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 from dotenv import load_dotenv
 import psycopg
 from psycopg.rows import dict_row
-from fastapi import FastAPI, Header
+import logging
+from fastapi import FastAPI, Header, Depends, HTTPException, Response, status
 from pydantic import BaseModel
 from sentence_transformers import SentenceTransformer, util
+import secrets
+
 
 # Load .env file from the repository root (26A/.env) when running locally
 env_path = Path(__file__).resolve().parents[2] / ".env"
 if env_path.exists():
     load_dotenv(dotenv_path=env_path)
-
+    
 
 def get_clean_database_url() -> str:
-    raw_url = os.getenv("MATCHING_DATABASE_URL") or os.getenv("DATABASE_URL") or ""
+    raw_url = os.getenv("MATCHING_DATABASE_URL")
+    if not raw_url:
+        raise RuntimeError("MATCHING_DATABASE_URL must be set (read-only role required)")
     parsed = urlparse(raw_url)
     query_params = parse_qs(parsed.query)
-    # Remove Prisma-specific 'schema' query parameter unsupported by psycopg
     query_params.pop("schema", None)
     clean_query = urlencode(query_params, doseq=True)
     return urlunparse(parsed._replace(query=clean_query))
 
 
 DATABASE_URL = get_clean_database_url()
+MATCHING_API_KEY = os.getenv("MATCHING_SERVICE_API_KEY")
 
 app = FastAPI()
+
+logger = logging.getLogger("matching-service")
+logging.basicConfig(level=logging.INFO)
+
+def verify_api_key(x_api_key: Optional[str] = Header(default=None)):
+    # If the environment variable is not configured on the server side, we block it for security reasons.
+    if not MATCHING_API_KEY:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Matching service API key is not configured",
+        )
+    # Constant-time verification (avoids timing attacks)
+    if not x_api_key or not secrets.compare_digest(x_api_key, MATCHING_API_KEY):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing X-API-Key",
+        )
 
 # Load the Sentence Transformer model once at startup
 model = SentenceTransformer("all-MiniLM-L6-v2")
@@ -39,7 +61,7 @@ class RankRequest(BaseModel):
 
 
 def get_recommended_feed(candidate_id: str, limit: Optional[int] = None):
-    with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+    with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=3) as conn:
         with conn.cursor() as cur:
             # -------------------------------------------------------------
             # 1. HARD RULES (SQL): Only published cards not yet swiped
@@ -97,7 +119,8 @@ def get_recommended_feed(candidate_id: str, limit: Optional[int] = None):
                     key=lambda c: c["published_at"].timestamp() if c["published_at"] else 0,
                     reverse=True,
                 )
-                return eligible_cards[:limit] if limit else eligible_cards
+                selected = eligible_cards[:limit] if limit else eligible_cards
+                return [(card, 0.0) for card in selected]
 
             card_ids = [c["id"] for c in eligible_cards]
             cur.execute(
@@ -161,9 +184,8 @@ def get_recommended_feed(candidate_id: str, limit: Optional[int] = None):
         ),
         reverse=True,
     )
-
-    ranked_cards = [card for _, card in scored_cards]
-    return ranked_cards[:limit] if limit else ranked_cards
+    ranked = [(card, round(score, 4)) for score, card in scored_cards]
+    return ranked[:limit] if limit else ranked
 
 
 @app.get("/health")
@@ -171,20 +193,31 @@ def health_check():
     return {"status": "ok"}
 
 
-@app.post("/internal/rank")
-def internal_rank(payload: RankRequest, x_request_id: Optional[str] = Header(default=None)):
-    cards = get_recommended_feed(payload.candidateId, payload.limit)
+@app.post("/internal/matching/rank", dependencies=[Depends(verify_api_key)])
+def internal_rank(
+    payload: RankRequest,
+    response: Response,
+    x_request_id: Optional[str] = Header(default=None),
+):
+    if x_request_id:
+        response.headers["X-Request-Id"] = x_request_id
+        logger.info("Processing rank request | request_id=%s", x_request_id)
+
+    ranked = get_recommended_feed(payload.candidateId, payload.limit)
     return {
         "requestId": x_request_id,
         "candidateId": payload.candidateId,
-        "cardIds": [str(card["id"]) for card in cards],
-        "cards": cards,
+        "items": [
+            {"cardId": str(card["id"]), "score": score}
+            for card, score in ranked
+        ],
     }
 
 
-@app.get("/feed/{candidate_id}")
+@app.get("/feed/{candidate_id}", dependencies=[Depends(verify_api_key)])
 def read_feed(candidate_id: str):
-    cards = get_recommended_feed(candidate_id)
+    ranked = get_recommended_feed(candidate_id)
+    cards = [card for card, _ in ranked]  # <-- On extrait juste la carte (sans le score)
     return {
         "success": True,
         "count": len(cards),
