@@ -124,6 +124,9 @@ model User {
   privacyNoticeVersion String   @map("privacy_notice_version") @db.VarChar(20)
   ageConfirmed         Boolean  @default(false) @map("age_confirmed")
   privacyAccepted      Boolean  @default(false) @map("privacy_accepted")
+  // When the user last opened their matches list. Matches created later are new
+  // and show an indicator (REQ-FUNC-018); null means the list was never opened.
+  matchesSeenAt        DateTime? @map("matches_seen_at") @db.Timestamptz(3)
   createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -133,6 +136,7 @@ model User {
   swipes           Swipe[]
   candidateMatches Match[]           @relation("MatchCandidate")
   recruiterMatches Match[]           @relation("MatchRecruiter")
+  swipeDecisions   SwipeDecision[]
   messages         Message[]
   reports          Report[]
   invitationsMade  InvitationCode[]  @relation("InvitationCreatedBy")
@@ -297,6 +301,10 @@ model Card {
 // like on a Company Card is a ranking signal only and keeps decision null
 // (REQ-FUNC-012). The backend sets the decision from the card kind; the CHECK
 // constraint only guarantees that non-like actions never carry one.
+//
+// decision and decidedAt hold one decision for the whole company. They are
+// replaced by SwipeDecision and will be dropped once the recruiter routes use
+// it (docs/design/database.md, open issue 11).
 model Swipe {
   id          String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   candidateId String             @map("candidate_id") @db.Uuid
@@ -309,6 +317,7 @@ model Swipe {
 
   candidate User @relation(fields: [candidateId], references: [id], onDelete: Cascade)
   card      Card @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  decisions SwipeDecision[]
 
   @@unique([candidateId, cardId])
   @@unique([candidateId, idempotencyKey])
@@ -317,22 +326,45 @@ model Swipe {
   @@map("swipes")
 }
 
+// One recruiter's decision on a like (REQ-FUNC-017), so recruiters of the same
+// company decide independently. No row means that recruiter has not decided
+// yet; a CHECK constraint therefore forbids PENDING here. The backend checks
+// that the recruiter belongs to the card's company.
+model SwipeDecision {
+  swipeId     String            @map("swipe_id") @db.Uuid
+  recruiterId String            @map("recruiter_id") @db.Uuid
+  decision    RecruiterDecision
+  decidedAt   DateTime          @default(now()) @map("decided_at") @db.Timestamptz(3)
+
+  swipe     Swipe @relation(fields: [swipeId], references: [id], onDelete: Cascade)
+  recruiter User  @relation(fields: [recruiterId], references: [id], onDelete: Cascade)
+
+  @@id([swipeId, recruiterId])
+  @@index([recruiterId])
+  @@map("recruiter_decisions")
+}
+
 // ---------------------------------------------------------------------------
 // Matching and connecting (REQ-FUNC-017..023)
 // ---------------------------------------------------------------------------
 
 // Created only when a recruiter accepts a like (REQ-ML-006).
+//
+// When one party deletes their account their column becomes null, so the other
+// party still sees the match as "Account deleted" (REQ-FUNC-004). A CHECK
+// constraint keeps at least one party set: before deleting a user, the backend
+// deletes the matches whose other party is already null.
 model Match {
   id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  candidateId String    @map("candidate_id") @db.Uuid
-  recruiterId String    @map("recruiter_id") @db.Uuid
+  candidateId String?   @map("candidate_id") @db.Uuid
+  recruiterId String?   @map("recruiter_id") @db.Uuid
   cardId      String    @map("card_id") @db.Uuid
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   // Set when either party unmatches (REQ-FUNC-022); the chat is then closed.
   endedAt     DateTime? @map("ended_at") @db.Timestamptz(3)
 
-  candidate   User         @relation("MatchCandidate", fields: [candidateId], references: [id], onDelete: Cascade)
-  recruiter   User         @relation("MatchRecruiter", fields: [recruiterId], references: [id], onDelete: Cascade)
+  candidate   User?        @relation("MatchCandidate", fields: [candidateId], references: [id], onDelete: SetNull)
+  recruiter   User?        @relation("MatchRecruiter", fields: [recruiterId], references: [id], onDelete: SetNull)
   card        Card         @relation(fields: [cardId], references: [id], onDelete: Cascade)
   messages    Message[]
   application Application?

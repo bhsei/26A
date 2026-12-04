@@ -88,7 +88,7 @@
 
 ### SRS v0.8 peer review corrections
 
-- **Commit:** `7cf9678`
+- **Commit:** `8dd4f84`
 - **Work:** Checked the Group F (8 findings) and Team E (13 findings) reviews
   of SRS v0.7 against the SRS and applied the corrections that needed no team
   decision: REQ-SEC-004 raised to Must, privacy notice contents extended in
@@ -101,7 +101,7 @@
 
 ### SRS v0.8 team decisions after peer review
 
-- **Commit:** `ead59c3`
+- **Commit:** `4553fdf`
 - **Work:** Recorded the team decisions on the reviews: only Job Cards create
   matches, each accepting recruiter gets a separate match and chat, and
   applications are for the match's Job Card (F-04); split REQ-FUNC-003 into
@@ -116,7 +116,7 @@
 
 ### MVP schema alignment with SRS v0.8
 
-- **Commit:** `c59448b`
+- **Commit:** `04d9eb9`
 - **Work:** Checked every data-related requirement of SRS v0.8 against the
   PostgreSQL schema and added one migration for the MVP gaps: green and red
   flags became swipe actions so each card gets exactly one swipe
@@ -134,7 +134,7 @@
 
 ### Database design v0.2 and UML
 
-- **Commit:** `b8c564a`
+- **Commit:** `ee833f8`
 - **Work:** Updated the database design document to v0.2 with the new tables,
   modelling decisions, integrity rules and indexes, and recorded the gaps that
   need backend decisions as open issues 7 to 12 (token revocation, deleted
@@ -147,7 +147,7 @@
 ### Synthetic seed data
 
 - **Task:** SEED-001
-- **Commit:** `9c3bed8`
+- **Commit:** `3df0545`
 - **Work:** Added `npm run db:seed`, a repeatable generator of synthetic demo
   data (REQ-INST-002, REQ-ML-005). By default it creates 10 companies in 5
   sectors, 14 recruiters, invitation codes, 10 candidates (including a demo
@@ -160,3 +160,81 @@
   `src/backend/tests/seed.test.ts`, `src/backend/README.md` (Seed data)
 - **Result:** The default seed loads in about 1 s and the 1,000-card seed in
   about 3 s; typecheck and all 26 backend tests pass.
+
+## 2026-11-18
+
+### SRS v1.0 and database design v0.4
+
+- **Commit:** `960f78f`
+- **Work:** Defined how deleted accounts leave the Neo4j graph even when
+  rebuilds fail (REQ-ML-008), removed the company sector from the graph
+  (REQ-COMP-004) and closed SRS open issue 7. Aligned the graph section of the
+  database design with these decisions.
+- **Evidence:** `docs/requirements/SRS.md`, `docs/design/database.md`
+
+## 2026-11-24
+
+### Database design v0.5
+
+- **Commit:** `836d8da`
+- **Work:** Documented Jean-Baptiste's migration
+  `20261121180737_match_per_recruiter` (one match per accepting recruiter,
+  consent flags, idempotent swipes and revoked tokens) and updated the UML
+  diagram and the open issues.
+- **Evidence:** `docs/design/database.md`, `docs/design/database-uml.mmd`,
+  `docs/design/database-uml.png`
+
+## 2026-11-30
+
+### Team F SAD peer review
+
+- **Work:** Reviewed Team F's Architecture and Design Description v1.0
+  (`docs/design/design.md`, commit `c6d7e5d`) and recorded 14 findings: one
+  severe, eight moderate and five minor. The severe finding is that the owner
+  who records a damage charge can also resolve the borrower's dispute of it.
+- **Evidence:** `worklogs/individual/runxiao-qiu/Team_F_SAD_Review_Report.md`
+- **Review issue:** `https://github.com/bhsei/26F/issues/11`
+- **Result:** Revision recommended before Team F uses the document as the
+  baseline for further development, testing and the final demonstration.
+
+## 2026-12-03
+
+### Database corrections from the SAD peer reviews
+
+- **Commit:** `db041b0`
+- **Work:** Added the `recruiter_decisions` table so each recruiter decides
+  independently (REQ-FUNC-017), kept matches when one party deletes their
+  account (REQ-FUNC-004) and added a read-only database role for the matching
+  service. Updated the database design to v0.6.
+- **Evidence:** `src/backend/prisma/schema.prisma`,
+  `src/backend/prisma/migrations/`, `docs/design/database.md`,
+  `src/backend/README.md`
+- **Review issue:** `https://github.com/bhsei/26A/issues/4`
+- **Result:** The migrations work on an empty and on a populated database;
+  typecheck and all 26 backend tests pass. The recruiter and account-deletion
+  routes still have to use the new schema.
+
+### Neo4j sync and match indicator
+
+- **Commit:** `af02e94`
+- **Work:** Adapted Levis's draft into the PostgreSQL-to-Neo4j sync script
+  (REQ-ML-008) and added `users.matches_seen_at` for the match indicator
+  (REQ-FUNC-018). Updated the database design to v0.7.
+- **Evidence:** `src/matching-service/graph_sync/`,
+  `src/backend/prisma/migrations/20261203080000_matches_seen_at/migration.sql`,
+  `docs/design/database.md`
+- **Result:** Tested with Neo4j 5.26 and up to 1,000 Job Cards: counts match
+  PostgreSQL, deleted candidates leave the graph even when every rebuild fails,
+  and the previous graph survives Neo4j stopping during a rebuild. Neo4j is not
+  in Docker Compose yet.
+
+### SRS v1.1
+
+- **Commit:** `da3bce1`
+- **Work:** Applied corrections from Team B's SAD review: independent recruiter
+  decisions (REQ-FUNC-016, REQ-FUNC-017), error codes 400 and 422
+  (REQ-INT-007), inactivity measured by the last successful sign-in
+  (REQ-COMP-001), Kotlin and Jetpack Compose as the mobile technology, and iOS
+  out of scope (REQ-PORT-001).
+- **Evidence:** `docs/requirements/SRS.md`, `docs/design/database.md`
+- **Review issue:** `https://github.com/bhsei/26A/issues/4`

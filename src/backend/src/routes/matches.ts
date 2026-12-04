@@ -31,8 +31,8 @@ export async function matchRoutes(app: FastifyInstance, options: MatchRouteOptio
         cardTitle: match.card.title,
         companyName: match.card.company.name,
         ...(user.role === "CANDIDATE"
-          ? { recruiterDisplayName: match.recruiter.displayName ?? "Recruiter" }
-          : { candidateDisplayName: match.candidate.displayName ?? "Candidate" }),
+          ? { recruiterDisplayName: match.recruiter ? match.recruiter.displayName ?? "Recruiter" : "Account deleted" }
+          : { candidateDisplayName: match.candidate ? match.candidate.displayName ?? "Candidate" : "Account deleted" }),
         createdAt: match.createdAt.toISOString(),
         status: "MATCHED",
       })),
