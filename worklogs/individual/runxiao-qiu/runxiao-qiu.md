@@ -238,3 +238,33 @@
   out of scope (REQ-PORT-001).
 - **Evidence:** `docs/requirements/SRS.md`, `docs/design/database.md`
 - **Review issue:** `https://github.com/bhsei/26A/issues/4`
+
+## 2026-12-07
+
+### Read-only database access for the matching service
+
+- **Commit:** `8d4c40d`
+- **Work:** Connected the matching service to PostgreSQL as the
+  `matching_readonly` role (Team B SAD review A-21), with a script that gives
+  the role its password from `MATCHING_DB_PASSWORD`. Replaced the Node
+  healthcheck of the matching container with a Python one (Finding 6), since
+  the image has no Node. Follows up Nils's matching-service fixes (`15de5c9`).
+- **Evidence:** `docker-compose.yml`, `docker/postgres-init/10-matching-readonly.sh`,
+  `.env.example`, `src/backend/README.md`, `src/matching-service/README.md`
+- **Result:** Compose configuration validates; in a separate test database
+  the script runs on first start and again by hand, and `matching_readonly`
+  can sign in. Seed script checked against REQ-INST-002 (seed data) on the
+  current migrations: default and 1,000-card runs give the required counts.
+
+### Neo4j in Docker Compose
+
+- **Commit:** `39bbe5a`
+- **Work:** Added the `neo4j` service (Neo4j 5.26 Community) to Docker Compose,
+  based on Levis's draft, with its data volume, memory limits, healthcheck and
+  `.env` settings. Updated the database design to v0.8.
+- **Evidence:** `docker-compose.yml`, `.env.example`, `docs/design/database.md`,
+  `src/matching-service/graph_sync/README.md`
+- **Result:** In a separate Compose stack, Neo4j became healthy and
+  `graph_sync.py`, signed in as `matching_readonly`, copied the seeded data
+  with counts matching PostgreSQL. Running the sync on a schedule is still
+  pending.
