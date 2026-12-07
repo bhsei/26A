@@ -87,15 +87,16 @@ Run from the repository root unless stated otherwise.
 ## Read-only role for the matching service
 
 The migrations create the `matching_readonly` role, which can only read the
-data used for ranking. It cannot sign in until you give it a local password:
+data used for ranking. Docker Compose connects the matching service as this
+role, with `MATCHING_DB_PASSWORD` from `.env`.
+
+On an empty volume, `docker/postgres-init/10-matching-readonly.sh` sets the
+password on first start. On an existing volume, or after changing the
+password, run it once by hand:
 
 ```bash
-docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\password matching_readonly" -c "ALTER ROLE matching_readonly LOGIN"'
+docker compose exec postgres sh /docker-entrypoint-initdb.d/10-matching-readonly.sh
 ```
-
-Then use `matching_readonly` and that password in `MATCHING_DATABASE_URL`.
-`docker-compose.yml` still passes the backend's own account to the matching
-service; changing it is pending.
 
 ## Seed data
 

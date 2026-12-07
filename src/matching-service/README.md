@@ -18,6 +18,6 @@ and swipe/card IDs. Protected attributes and photos are never queried or accepte
 python -m pip install -r requirements.txt
 python -m uvicorn main:app --reload --port 4000
 
-The service requires MATCHING_DATABASE_URL or DATABASE_URL (loaded from the
-root .env file when running locally). Request IDs may be propagated with
+The service requires MATCHING_DATABASE_URL, which signs in as the read-only
+`matching_readonly` role (loaded from the root .env file when running locally). Request IDs may be propagated with
 X-Request-ID.
