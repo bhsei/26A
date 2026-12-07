@@ -25,6 +25,27 @@ services:
       retries: 10
       start_period: 10s
 
+  # Graph copy of PostgreSQL for graph ranking (REQ-ML-008). Filled by
+  # src/matching-service/graph_sync/graph_sync.py; browser at localhost:7474.
+  neo4j:
+    image: neo4j:5.26-community
+    restart: unless-stopped
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env}
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 256m
+    ports:
+      - "${NEO4J_HTTP_PORT:-7474}:7474"
+      - "${NEO4J_BOLT_PORT:-7687}:7687"
+    volumes:
+      - neo4j-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p \"$${NEO4J_AUTH#*/}\" 'RETURN 1' >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 30s
+
   backend:
     build:
       context: ./src/backend
@@ -72,3 +93,4 @@ services:
 
 volumes:
   postgres-data:
+  neo4j-data:
