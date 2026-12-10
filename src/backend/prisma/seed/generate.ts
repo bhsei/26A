@@ -6,6 +6,8 @@
 
 import type { $Enums, Prisma } from "../../node_modules/.generated/prisma/client.js";
 import {
+  APPLICATION_MESSAGES,
+  CANDIDATE_MESSAGES,
   COLD_START_CANDIDATE_EMAIL,
   COMPANY_PREFIXES,
   SECTOR_COMPANY_SUFFIXES,
@@ -18,6 +20,8 @@ import {
   LOCATIONS,
   PERKS,
   PRIVACY_NOTICE_VERSION,
+  RECRUITER_MESSAGES,
+  REPORT_REASONS,
   ROLES,
   SECTORS,
   SECTOR_DESCRIPTIONS,
@@ -57,15 +61,27 @@ export interface SeedData {
   cards: Prisma.CardCreateManyInput[];
   cardTags: Prisma.CardTagCreateManyInput[];
   swipes: Prisma.SwipeCreateManyInput[];
+  recruiterDecisions: Prisma.SwipeDecisionCreateManyInput[];
+  matches: Prisma.MatchCreateManyInput[];
+  messages: Prisma.MessageCreateManyInput[];
+  applications: Prisma.ApplicationCreateManyInput[];
+  reports: Prisma.ReportCreateManyInput[];
   demo: {
     candidateId: string;
     recruiterId: string;
     coldStartCandidateId: string;
+    // Candidates with no sign-in for over 12 months (REQ-COMP-001).
+    inactiveCandidateIds: string[];
   };
 }
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
+// Inactivity limit of REQ-COMP-001.
+const INACTIVE_AFTER = 365 * DAY;
+// Most swipes one candidate makes. Large seeds need many, so that candidates
+// share likes and the graph ranking has patterns to find (REQ-ML-007).
+const MAX_SWIPES_PER_CANDIDATE = 60;
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 type Card = Prisma.CardCreateManyInput & { id: string; kind: $Enums.CardKind };
@@ -211,11 +227,16 @@ export function generateSeed(options: SeedOptions): SeedData {
   const candidateTags: Prisma.CandidateTagCreateManyInput[] = [];
   const candidateTagSets: Set<number>[] = [];
   const candidateIds: string[] = [];
+  const inactive = new Set<number>();
 
   for (let i = 0; i < candidateCount; i++) {
-    const createdAt = ago((60 - (i % 50)) * DAY);
     const isDemo = i === 0;
     const isColdStart = i === 1;
+    // Every tenth candidate stopped signing in over a year ago, so the
+    // inactivity cleanup has accounts to find (REQ-COMP-001).
+    const isInactive = i % 10 === 9;
+    if (isInactive) inactive.add(i);
+    const createdAt = isInactive ? ago((420 + (i % 30)) * DAY) : ago((60 - (i % 50)) * DAY);
     const id = addUser({
       id: random.uuid(),
       email: isDemo
@@ -374,33 +395,27 @@ export function generateSeed(options: SeedOptions): SeedData {
 
   // Swipes -----------------------------------------------------------------
 
-  const swipes: Prisma.SwipeCreateManyInput[] = [];
+  const swipes: (Prisma.SwipeCreateManyInput & { id: string })[] = [];
   const published = cards.filter((card) => card.status === "PUBLISHED");
+  const cardById = new Map(cards.map((card) => [card.id, card]));
   // Cards that were visible once: candidates may have swiped them before they
   // were unpublished or deleted.
   const swipeable = cards.filter((card) => card.status !== "DRAFT");
+  const swiped = new Set<string>();
 
+  // Recruiter decisions are added in a second pass, below.
   const addSwipe = (candidateIndex: number, card: Card, action: $Enums.SwipeAction) => {
-    const createdAt = between(card.publishedAt as Date, ago(10 * 60 * 1000));
-    let decision: $Enums.RecruiterDecision | null = null;
-    let decidedAt: Date | null = null;
-    // Only likes on Job Cards reach the interested-candidates list (REQ-FUNC-012).
-    // No ACCEPTED decisions: accepting creates a match, which the default seed
-    // does not create.
-    if (action === "LIKE" && card.kind === "JOB") {
-      decision = random.chance(0.75) ? "PENDING" : "DECLINED";
-      if (decision === "DECLINED") {
-        decidedAt = new Date(Math.min(createdAt.getTime() + random.int(1, 48) * HOUR, now.getTime()));
-      }
-    }
+    const key = `${candidateIndex}:${card.id}`;
+    if (swiped.has(key)) return;
+    swiped.add(key);
     swipes.push({
       id: random.uuid(),
       candidateId: candidateIds[candidateIndex]!,
       cardId: card.id,
       action,
-      decision,
-      decidedAt,
-      createdAt,
+      decision: null,
+      decidedAt: null,
+      createdAt: between(card.publishedAt as Date, ago(10 * 60 * 1000)),
     });
   };
 
@@ -426,13 +441,26 @@ export function generateSeed(options: SeedOptions): SeedData {
     }
   }
 
-  // Other candidates mostly react to cards that match their background, which
-  // also gives the graph ranking shared likes to find (REQ-ML-007).
-  const perCandidate = Math.min(swipeable.length, Math.max(4, Math.min(25, Math.round(swipeable.length * 0.25))));
+  // Some cards are far more popular than others, as in a real feed. Picking
+  // by popularity makes candidates with similar backgrounds like the same
+  // cards, even with 1,000 cards (REQ-ML-007).
+  const popularity = new Map(swipeable.map((card) => [card.id, 0.05 + random.next() ** 3]));
+  const byPopularity = (list: Card[]) =>
+    list
+      .map((card) => ({ card, key: random.next() ** (1 / popularity.get(card.id)!) }))
+      .sort((a, b) => b.key - a.key)
+      .map(({ card }) => card);
+
+  // Other active candidates mostly react to cards that match their background.
+  const perCandidate = Math.min(
+    swipeable.length,
+    Math.max(4, Math.min(MAX_SWIPES_PER_CANDIDATE, Math.round(swipeable.length * 0.25))),
+  );
   for (let i = 2; i < candidateCount; i++) {
+    if (inactive.has(i)) continue; // no activity after their last sign-in
     const tagSet = candidateTagSets[i]!;
-    const matching = random.shuffle(swipeable.filter((card) => overlap(card, tagSet) >= 2));
-    const others = random.shuffle(swipeable.filter((card) => overlap(card, tagSet) < 2));
+    const matching = byPopularity(swipeable.filter((card) => overlap(card, tagSet) >= 2));
+    const others = byPopularity(swipeable.filter((card) => overlap(card, tagSet) < 2));
     const fromMatching = Math.min(matching.length, Math.ceil(perCandidate * 0.6));
     const chosen = [
       ...matching.slice(0, fromMatching).map((card) => [card, true] as const),
@@ -446,6 +474,144 @@ export function generateSeed(options: SeedOptions): SeedData {
     }
   }
 
+  // The demo recruiter's company gets at least three likes on its published
+  // Job Cards, so its interested-candidates list and matches are never empty.
+  const demoCompanyId = companies[0]!.id!;
+  const activeCandidates = [...candidateIds.keys()].filter((i) => i >= 2 && !inactive.has(i));
+  const demoCompanyJobs = published.filter((card) => card.kind === "JOB" && card.companyId === demoCompanyId);
+  const demoCompanyLikes = () =>
+    swipes.filter((s) => s.action === "LIKE" && cardById.get(s.cardId)!.companyId === demoCompanyId &&
+      cardById.get(s.cardId)!.kind === "JOB").length;
+  topUp: for (const i of activeCandidates) {
+    for (const card of demoCompanyJobs) {
+      if (demoCompanyLikes() >= 3) break topUp;
+      if (!swiped.has(`${i}:${card.id}`)) {
+        addSwipe(i, card, "LIKE");
+        break;
+      }
+    }
+  }
+
+  // Recruiter decisions and matches -----------------------------------------
+  // Only likes on Job Cards reach the interested-candidates list
+  // (REQ-FUNC-012). Each decision is stored twice while the backend moves to
+  // recruiter_decisions: on the swipe (old) and in recruiter_decisions (new).
+
+  const recruitersOf = new Map(companies.map((company, c) => [company.id!, companyRecruiters[c]!]));
+  const demoRecruiterId = companyRecruiters[0]![0]!;
+  const recruiterDecisions: Prisma.SwipeDecisionCreateManyInput[] = [];
+  const matches: (Prisma.MatchCreateManyInput & { id: string; createdAt: Date })[] = [];
+  let demoRecruiterAccepted = false;
+
+  for (const swipe of swipes) {
+    const card = cardById.get(swipe.cardId)!;
+    if (swipe.action !== "LIKE" || card.kind !== "JOB") continue;
+    const created = swipe.createdAt as Date;
+    let decision: $Enums.RecruiterDecision;
+    let recruiterId: string;
+    if (swipe.candidateId === candidateIds[0] && card.id === demoJobs[0]?.id) {
+      // The demo candidate has a match to show (REQ-FUNC-019).
+      decision = "ACCEPTED";
+      recruiterId = random.pick(recruitersOf.get(card.companyId)!);
+    } else if (card.companyId === demoCompanyId) {
+      // The demo recruiter accepts one like and leaves the others pending.
+      decision = demoRecruiterAccepted ? "PENDING" : "ACCEPTED";
+      demoRecruiterAccepted = true;
+      recruiterId = demoRecruiterId;
+    } else {
+      decision = random.weighted<$Enums.RecruiterDecision>({ PENDING: 55, ACCEPTED: 20, DECLINED: 25 });
+      recruiterId = random.pick(recruitersOf.get(card.companyId)!);
+    }
+    swipe.decision = decision;
+    if (decision === "PENDING") continue;
+    const decidedAt = new Date(Math.min(created.getTime() + random.int(1, 48) * HOUR, now.getTime()));
+    swipe.decidedAt = decidedAt;
+    recruiterDecisions.push({ swipeId: swipe.id, recruiterId, decision, decidedAt });
+    if (decision === "ACCEPTED") {
+      matches.push({ id: random.uuid(), candidateId: swipe.candidateId, recruiterId, cardId: card.id, createdAt: decidedAt });
+    }
+  }
+
+  // A match whose candidate deleted their account: the row stays with no
+  // candidate, shown as "Account deleted" (REQ-FUNC-004). The deleted
+  // candidate's swipe and messages are gone with the account.
+  const deletedMatchCard = demoCompanyJobs[demoCompanyJobs.length - 1];
+  if (deletedMatchCard) {
+    matches.push({ id: random.uuid(), candidateId: null, recruiterId: demoRecruiterId, cardId: deletedMatchCard.id, createdAt: between(deletedMatchCard.publishedAt as Date, ago(HOUR)) });
+  }
+
+  // One ordinary match ended by an unmatch (REQ-FUNC-022).
+  const ended = matches.find((m) => m.candidateId && m.candidateId !== candidateIds[0] && m.recruiterId !== demoRecruiterId);
+  if (ended) {
+    ended.endedAt = new Date(Math.min(ended.createdAt.getTime() + 3 * DAY, now.getTime()));
+  }
+
+  // Chat, applications and reports ------------------------------------------
+
+  const messages: Prisma.MessageCreateManyInput[] = [];
+  const applications: Prisma.ApplicationCreateManyInput[] = [];
+  const latestActivity = new Map<string, number>();
+  const touch = (userId: string, at: Date) =>
+    latestActivity.set(userId, Math.max(latestActivity.get(userId) ?? 0, at.getTime()));
+  swipes.forEach((s) => touch(s.candidateId, s.createdAt as Date));
+  recruiterDecisions.forEach((d) => touch(d.recruiterId, d.decidedAt as Date));
+
+  for (const match of matches) {
+    const limit = (match.endedAt as Date | undefined)?.getTime() ?? now.getTime();
+    let at = match.createdAt.getTime();
+    const count = match.candidateId ? random.int(2, 5) : 2;
+    for (let m = 0; m < count; m++) {
+      at = Math.min(at + random.int(1, 20) * HOUR, limit);
+      // Recruiters open the chat; a deleted candidate's messages are gone.
+      const fromRecruiter = !match.candidateId || m % 2 === 0;
+      const senderId = (fromRecruiter ? match.recruiterId : match.candidateId)!;
+      const texts = fromRecruiter ? RECRUITER_MESSAGES : CANDIDATE_MESSAGES;
+      const sentAt = new Date(at);
+      messages.push({ id: random.uuid(), matchId: match.id, senderId, body: texts[Math.floor(m / 2) % texts.length]!, createdAt: sentAt });
+      touch(senderId, sentAt);
+    }
+    // About half of the candidates apply, always the demo candidate. No CV
+    // file: upload storage is still undecided (SRS Appendix B issue 10).
+    if (match.candidateId && !match.endedAt && (match.candidateId === candidateIds[0] || random.chance(0.5))) {
+      const appliedAt = new Date(Math.min(match.createdAt.getTime() + random.int(2, 72) * HOUR, now.getTime()));
+      applications.push({ id: random.uuid(), matchId: match.id, message: random.pick(APPLICATION_MESSAGES), createdAt: appliedAt });
+      touch(match.candidateId, appliedAt);
+    }
+  }
+
+  // Reports for the moderation flow (REQ-FUNC-023).
+  const reports: Prisma.ReportCreateManyInput[] = [];
+  const reportedCard = published.find((card) => card.kind === "JOB" && card.companyId !== demoCompanyId);
+  const reporter = candidateIds[activeCandidates[0] ?? 0]!;
+  if (reportedCard) {
+    reports.push({ id: random.uuid(), reporterId: reporter, targetType: "CARD", targetId: reportedCard.id, reason: REPORT_REASONS.CARD, createdAt: ago(3 * DAY) });
+  }
+  if (ended?.candidateId) {
+    reports.push({ id: random.uuid(), reporterId: ended.recruiterId!, targetType: "USER", targetId: ended.candidateId, reason: REPORT_REASONS.USER, createdAt: ago(DAY) });
+  }
+
+  // Sign-in dates ------------------------------------------------------------
+  // Active users signed in after their last action; inactive candidates two
+  // days after registering, over a year ago (REQ-COMP-001).
+  for (const user of users) {
+    const created = (user.createdAt as Date).getTime();
+    const index = candidateIds.indexOf(user.id!);
+    if (index >= 0 && inactive.has(index)) {
+      user.lastSignInAt = new Date(created + 2 * DAY);
+      continue;
+    }
+    const from = Math.max(created, latestActivity.get(user.id!) ?? 0, now.getTime() - 30 * DAY);
+    user.lastSignInAt = between(new Date(from), now);
+  }
+
+  // The demo candidate has not opened the matches list since the match, so the
+  // app shows the new-match indicator (REQ-FUNC-018).
+  const demoMatch = matches.find((m) => m.candidateId === candidateIds[0]);
+  const demoUser = users.find((u) => u.id === candidateIds[0])!;
+  if (demoMatch) {
+    demoUser.matchesSeenAt = new Date(demoMatch.createdAt.getTime() - HOUR);
+  }
+
   return {
     tags,
     companies,
@@ -456,10 +622,16 @@ export function generateSeed(options: SeedOptions): SeedData {
     cards,
     cardTags,
     swipes,
+    recruiterDecisions,
+    matches,
+    messages,
+    applications,
+    reports,
     demo: {
       candidateId: candidateIds[0]!,
-      recruiterId: companyRecruiters[0]![0]!,
+      recruiterId: demoRecruiterId,
       coldStartCandidateId: candidateIds[1]!,
+      inactiveCandidateIds: [...inactive].map((i) => candidateIds[i]!),
     },
   };
 }

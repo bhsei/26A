@@ -36,7 +36,8 @@
 Seed data: `npm run db:seed` (Qiu, w9).
 Default dataset: 10 companies · 14 recruiters · 10 candidates (incl. demo and
 cold-start) · 60 published cards (50 Job + 10 Company) · swipes with the 4 actions.
-Load-test size: `npm run db:seed -- --cards 1000` (~3 s).
+Load-test size: `npm run db:seed -- --cards 1000 --candidates 50` (~5 s;
+759 of 1,225 candidate pairs share a liked card).
 
 ## Read-only role `matching_readonly`
 The role and its password (`MATCHING_DB_PASSWORD`, letters and digits only)

@@ -1,7 +1,8 @@
 // Loads synthetic demo data into the local database (REQ-INST-002).
 //
 //   npm run db:seed                       default: 50 Job Cards, 10 candidates
-//   npm run db:seed -- --cards 1000       load-test size (REQ-PERF-001)
+//   npm run db:seed -- --cards 1000 --candidates 50
+//                                         load-test size (REQ-PERF-001)
 //   npm run db:seed -- --seed 7           a different, still repeatable, dataset
 //
 // Options: --cards <n>, --candidates <n>, --companies <n>, --seed <n>.
@@ -87,6 +88,11 @@ async function write(prisma: PrismaClient, data: SeedData) {
       await tx.card.createMany({ data: data.cards });
       await tx.cardTag.createMany({ data: data.cardTags });
       await tx.swipe.createMany({ data: data.swipes });
+      await tx.swipeDecision.createMany({ data: data.recruiterDecisions });
+      await tx.match.createMany({ data: data.matches });
+      await tx.message.createMany({ data: data.messages });
+      await tx.application.createMany({ data: data.applications });
+      await tx.report.createMany({ data: data.reports });
     },
     { maxWait: 10_000, timeout: 120_000 },
   );
@@ -128,6 +134,12 @@ async function main() {
     "published Company Cards": publishedOfKind("COMPANY"),
     "draft / unpublished / deleted Job Cards": `${count("DRAFT")} / ${count("UNPUBLISHED")} / ${count("DELETED")}`,
     swipes: data.swipes.length,
+    "recruiter decisions": data.recruiterDecisions.length,
+    "matches (ended / account deleted)": `${data.matches.length} (${data.matches.filter((m) => m.endedAt).length} / ${data.matches.filter((m) => !m.candidateId).length})`,
+    "chat messages": data.messages.length,
+    applications: data.applications.length,
+    reports: data.reports.length,
+    "inactive candidates (no sign-in for 12 months)": data.demo.inactiveCandidateIds.length,
   });
   console.log(`Demo accounts (password "${DEMO_PASSWORD}"):`);
   console.log(`  candidate:             ${DEMO_CANDIDATE_EMAIL}`);
