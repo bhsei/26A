@@ -243,3 +243,31 @@ export const DEMO_CANDIDATE_EMAIL = "candidate.demo@example.test";
 export const DEMO_RECRUITER_EMAIL = "recruiter.demo@example.test";
 export const COLD_START_CANDIDATE_EMAIL = "candidate.new@example.test";
 export const PRIVACY_NOTICE_VERSION = "seed-v1";
+
+// Chat and application texts (REQ-FUNC-020, REQ-FUNC-021). Synthetic only.
+export const RECRUITER_MESSAGES = [
+  "Hi! Thanks for your interest, your profile looks like a good fit.",
+  "Would you be available for a short call this week?",
+  "We usually start with a 30-minute video interview.",
+  "Feel free to ask anything about the team or the role.",
+  "Great, I will send you a calendar invite.",
+];
+
+export const CANDIDATE_MESSAGES = [
+  "Hello, thank you for accepting! I am very interested in the position.",
+  "Yes, Tuesday or Wednesday afternoon works for me.",
+  "Could you tell me more about the team I would join?",
+  "Is the position open to hybrid work?",
+  "Thanks, looking forward to it.",
+];
+
+export const APPLICATION_MESSAGES = [
+  "I would like to apply for this position. My experience matches most of the listed skills.",
+  "Please find my application below. I can start within a month.",
+  "I am applying because the role fits what I studied and what I want to learn next.",
+];
+
+export const REPORT_REASONS = {
+  CARD: "The card asks for a fee before the interview.",
+  USER: "The candidate sent repeated messages after the match ended.",
+} as const;

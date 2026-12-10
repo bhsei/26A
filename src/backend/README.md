@@ -106,27 +106,41 @@ It empties every application table first and refuses to run unless
 
 | Option | Default | Meaning |
 |--------|---------|---------|
-| `--cards <n>` | 50 | Published Job Cards. Each company also gets one published Company Card on top. `--cards 1000` gives the load-test size (REQ-PERF-001). |
+| `--cards <n>` | 50 | Published Job Cards. Each company also gets one published Company Card on top. With `--candidates 50` it gives the load-test size (REQ-PERF-001). |
 | `--candidates <n>` | 10 | Candidate accounts, the two demo candidates included. |
 | `--companies <n>` | max(10, cards / 25) | Companies, spread over 5 sectors. |
 | `--seed <n>` | 2026 | Random seed. The same seed always gives the same data and IDs. |
 
-Pass options after `--`, for example `npm run db:seed -- --cards 1000`.
+Pass options after `--`, for example the load-test size:
+`npm run db:seed -- --cards 1000 --candidates 50` (about 5 s).
 
 The default run creates 10 companies in 5 sectors, 14 recruiters (every third
 company has a second recruiter who joined with an invitation code), 10
 candidates, 45 tags, 50 published Job Cards and 10 published Company Cards
 (60 cards in the feed) plus one draft, one unpublished and
-one deleted card, and about 100 swipes of all four actions. No matches are
-created.
+one deleted card, and about 120 swipes of all four actions. Some cards are
+much more popular than others, so candidates share likes for the graph
+ranking (REQ-ML-007).
+
+Recruiters have decided some likes: 16 decisions and 10 matches with chat
+messages and 6 applications (no CV files: upload storage is undecided). One
+match ended with an unmatch, and one shows "Account deleted" because its
+candidate deleted their account. There are 2 reports (a card and a user) and
+1 candidate with no sign-in for over 12 months (REQ-COMP-001). Each decision
+is stored both on the swipe (`swipes.decision`, still read by the backend)
+and in `recruiter_decisions`, until the backend switches over.
+
+At the load-test size: 2,584 swipes, 222 matches, 753 messages, 111
+applications and 5 inactive candidates; 759 of the 1,225 candidate pairs
+share a liked card.
 
 Demo accounts, all with the password `adoptajob-demo`:
 
 | Email | Account |
 |-------|---------|
-| `candidate.demo@example.test` | Candidate with a background and a few swipes |
+| `candidate.demo@example.test` | Candidate with a background, a few swipes, an application and a new match (match indicator, REQ-FUNC-018) |
 | `candidate.new@example.test` | Candidate who skipped onboarding: no background, no swipes (cold start, REQ-ML-002) |
-| `recruiter.demo@example.test` | Recruiter of the first company |
+| `recruiter.demo@example.test` | Recruiter of the first company: pending likes, one match with chat and one "Account deleted" match |
 
 Passwords are hashed with scrypt (`scrypt$N$r$p$salt$hash`, in
 `prisma/seed/password.ts`); sign-in must verify the same format.
