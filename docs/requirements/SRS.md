@@ -1,10 +1,10 @@
 # Software Requirements Specification
 ## For AdoptAJob
 
-Version 1.1
+Version 1.2
 Prepared by Runxiao Qiu, Nils Förg, Peter Richard Shekidele, Levis Bangoh, Jean-Baptiste Simon
 Software Engineering course, Team A (repository `bhsei/26A`)  
-2026-12-03
+2026-12-10
 
 ## Table of Contents
 <!-- TOC -->
@@ -46,6 +46,7 @@ Software Engineering course, Team A (repository `bhsei/26A`)
 | Team A | 2026-11-04 | Corrections from the Group F (bhsei/26A#1) and Team E (bhsei/26A#2) peer reviews of v0.7: REQ-SEC-004 raised to Must (F-07); REQ-COMP-001 privacy notice extended with controller, recipients, profiling and rights procedure (F-05); measurable acceptance criteria for REQ-MAINT-002 (F-08, A-11), REQ-OBS-003, REQ-REL-002 (slow-service case), REQ-FUNC-015, REQ-COMP-005, REQ-PORT-001 and REQ-AVAIL-001 (F-08); corrected REQ-ML-004 exclusion criterion (A-01); added aggregate-limit test to REQ-SEC-006 (A-08); added proxy review to REQ-COMP-004 and scope limits to 3.6.4, REQ-ML-001 and REQ-ML-007 (A-06, A-07); versioned references R5, R6 and R8 (A-10); team decisions: only Job Cards create matches, a like on a Company Card is a ranking signal only, each accepting recruiter gets a separate match and chat, and applications are for the match's Job Card (F-04; glossary, REQ-FUNC-012, 016, 017, 019, 021, 024, REQ-SEC-003, REQ-COMP-001); REQ-FUNC-003 split into company creation and membership (raised to Must) and REQ-FUNC-025 invitation code (Should) (F-03); opened Appendix B issues 5 to 13 for the review findings still to be decided | 0.8 |
 | Team A | 2026-11-18 | Graph store decisions: REQ-ML-008 adds a deletion step that runs before every rebuild attempt, independently of its outcome, with a forced-failure acceptance criterion (Group F F-01, Team E A-04); company sector removed from the graph (REQ-COMP-004 proxy review); deleted cards and card kind specified; closed Appendix B issue 7; R6 updated to database design v0.4 and R7 pointed to its section 7 (A-10) | 1.0 |
 | Team A | 2026-12-03 | Corrections from the Team B (bhsei/26A#4) peer review of the SAD: REQ-FUNC-016 and REQ-FUNC-017 state that each recruiter decides independently, so a decision removes the candidate only from that recruiter's list (A-13); assumption A5 lists Kotlin and Jetpack Compose instead of React Native and Expo (A-04); R6 updated to database design v0.7 (A-14); REQ-INT-007 and REQ-SEC-005 return 400 for malformed requests and 422 for invalid values (A-22); inactivity in REQ-COMP-001 means no successful sign-in (A-27, Appendix B issue 8); iOS moved out of scope because the app is native Android (REQ-PORT-001, A1, 1.2, 2.6) | 1.1 |
+| Team A | 2026-12-10 | REQ-ML-001 and Appendix B issue 2 describe the matching service's semantic similarity (Sentence Transformers) instead of the tag-overlap score; Appendix B issue 6 closed (no record of a deleted account remains); R6 updated to database design v0.9 | 1.2 |
 
 ## 1. Introduction
 
@@ -109,7 +110,7 @@ v1.0 is an academic product demonstrated with synthetic data (A2). The complianc
 | R3 | Web Content Accessibility Guidelines (WCAG) 2.1 | W3C | 2018-06-05 | https://www.w3.org/TR/WCAG21/ | Normative (REQ-INT-004) |
 | R4 | OpenAPI Specification 3.x | OpenAPI Initiative | 3.0 or later | https://spec.openapis.org/oas/ | Normative (REQ-INT-005) |
 | R5 | Architecture Design | Team A | v1.0, commit `d941876` (2026-10-18) | `docs/design/Architecture_Design.md` | Informative |
-| R6 | Database Design (PostgreSQL model and Neo4j projection) | Team A | v0.7 (2026-12-03) | `docs/design/database.md` | Informative |
+| R6 | Database Design (PostgreSQL model and Neo4j projection) | Team A | v0.9 (2026-12-10) | `docs/design/database.md` | Informative |
 | R7 | Neo4j Mapping | Team A | Section 7 of R6 | `docs/design/database.md` | Informative |
 | R8 | API contract | Team A | 0.1.0, commit `2aa078c` (2026-10-18) | `docs/design/openapi.yaml` | Informative |
 | R9 | Project plan and Gantt chart | Team A | Current <!-- TODO A-10: plans/ holds only BACKLOG.md and CHANGELOG.md; add the plan/Gantt or update this reference, then record its commit --> | `plans/` | Informative |
@@ -991,7 +992,7 @@ No change management requirements in v1.0. SRS changes follow the conventions in
 
 - ID: REQ-ML-001
 - Title: Card ranking
-- Statement: The matching service shall compute a relevance score for each candidate-card pair from (a) the candidate's stated background, (b) tags of liked cards, (c) green flags and (d) red flags, and shall return cards sorted by descending score. The score is a weighted tag-overlap score, plus the graph score of REQ-ML-007 when available, as documented in R6 section 7.4; the weights are versioned in the source code and in the test fixture.
+- Statement: The matching service shall compute a relevance score for each candidate-card pair from (a) the candidate's stated background, (b) tags of liked cards, (c) green flags and (d) red flags, and shall return cards sorted by descending score. The score is the semantic similarity between the candidate's profile and the card text (Sentence Transformers `all-MiniLM-L6-v2`, cosine similarity), plus the graph score of REQ-ML-007 when available, as documented in R6 section 7.4; the weights are versioned in the source code and in the test fixture.
 - Rationale: Showing relevant cards first is the product's core value; a documented, deterministic score can be tested and explained.
 - Priority: Must
 - Acceptance Criteria: For a test candidate with known inputs and the documented weights, the returned order equals the order computed by hand in the test fixture.
@@ -1181,11 +1182,11 @@ Methods: **T** = Test (automated or manual), **A** = Analysis, **I** = Inspectio
 | # | Issue | Owner | Status | Resolution |
 |---|-------|-------|--------|------------|
 | 1 | Confirm the GDPR retention and deletion policy for PostgreSQL and Neo4j. | Team | Closed | REQ-FUNC-004 (24 h deletion), REQ-COMP-001 (retention periods), REQ-ML-008. |
-| 2 | Select the matching algorithm and document its evaluation criteria. | Nils | Closed | Weighted tag-overlap score plus graph co-like score (R6 section 7.4); evaluated by REQ-ML-001 to 004 and 007. |
+| 2 | Select the matching algorithm and document its evaluation criteria. | Nils | Closed | Semantic similarity of profile and card text (Sentence Transformers `all-MiniLM-L6-v2`, since 2026-11-25) plus graph co-like score (R6 section 7.4); evaluated by REQ-ML-001 to 004 and 007. |
 | 3 | Define the PostgreSQL-to-Neo4j harmonization cadence, freshness target, retry policy and reconciliation checks. | Runxiao Qiu, Levis | Closed | REQ-ML-008: full rebuild every 15 min, 3 retries, count reconciliation. |
 | 4 | Choose the data-protection jurisdiction for REQ-COMP-003. | Team | Closed | GDPR (REQ-COMP-003). |
 | 5 | Define the candidate background fields shown to recruiters in the interested-candidates list, and when a recruiter's access to a candidate's data ends (after a decline, an unmatch or the candidate's account deletion) (Team E A-02). | Team | Open | Affects REQ-SEC-003, REQ-FUNC-016. |
-| 6 | Decide what minimal record, if any, remains of a deleted account so the other party of a match sees "Account deleted", consistently with the removal of the user's identifier within 24 hours (Team E A-03). | Team | Open | Affects REQ-FUNC-004, REQ-FUNC-019. |
+| 6 | Decide what minimal record, if any, remains of a deleted account so the other party of a match sees "Account deleted", consistently with the removal of the user's identifier within 24 hours (Team E A-03). | Team | Closed | No record remains: the account row is deleted, and the match keeps `NULL` in place of the deleted user, shown as "Account deleted" (R6 open issue 8, migration `20261203040100_keep_matches_of_deleted_accounts`). Affects REQ-FUNC-004, REQ-FUNC-019. |
 | 7 | Define a graph deletion mechanism (targeted deletion or exclusion at query time) that removes a deleted account from the graph store within 24 hours even when full rebuilds fail, with its retry interval and alert threshold (Group F F-01, Team E A-04). | Runxiao Qiu, Levis | Closed | REQ-ML-008: targeted deletion of candidates missing from PostgreSQL before every rebuild attempt, independent of its outcome; runs on every synchronisation run (at most 15 min apart); a failed deletion is logged as an error and retried at the next run; verified with every rebuild forced to fail. |
 | 8 | Define the activity event and timestamp used for the 12-month inactivity rule, the process that runs the cleanup, and any data exempt from it (Team E A-05). | Team | Open | Decided: the activity event is the last successful sign-in (REQ-COMP-001). Still open: the process that runs the cleanup and any exempt data. Affects REQ-COMP-001, REQ-FUNC-004. |
 | 9 | Define the categories included in and excluded from the personal-data export, including CVs, reports, flags and the other party's messages (Team E A-09). | Team | Open | Affects REQ-COMP-002, REQ-FUNC-021. |

@@ -1,10 +1,10 @@
 # Database Design
 ## For AdoptAJob
 
-Version 0.8  
+Version 0.9  
 Prepared by Alba (Qiu Runxiao), database owner  
 Software Engineering course, Team A (repository `bhsei/26A`)  
-2026-12-07
+2026-12-10
 
 ## Table of Contents
 <!-- TOC -->
@@ -31,6 +31,7 @@ Software Engineering course, Team A (repository `bhsei/26A`)
 | Alba (Qiu Runxiao) | 2026-12-03 | Corrections from the SAD peer reviews: `recruiter_decisions` table (Team B A-13), matches kept when an account is deleted (A-16), read-only role for the matching service (A-21), broken SAD link (A-07); open issues 8 and 11 updated | 0.6 |
 | Alba (Qiu Runxiao) | 2026-12-03 | Iteration 2: `users.matches_seen_at` for the match indicator; Neo4j sync implemented, graph relationship names aligned with it; open issues 2, 4 and 12 updated | 0.7 |
 | Alba (Qiu Runxiao) | 2026-12-07 | Neo4j added to Docker Compose; matching service connects as `matching_readonly`; open issue 4 updated | 0.8 |
+| Alba (Qiu Runxiao) | 2026-12-10 | `users.last_sign_in_at` for the inactivity rule; expired `revoked_tokens` removed at sign-out; scheduled graph sync; ranking described as the matching service's semantic similarity; open issues 3, 4, 7 and 9 updated | 0.9 |
 
 ## 1. Purpose and Scope
 
@@ -82,7 +83,7 @@ arrows point to the enumeration a column uses.
 
 | Table | Purpose | Key fields | SRS |
 |-------|---------|------------|-----|
-| `users` | Candidates and recruiters | `email` (unique), `password_hash`, `role`, `company_id`, `privacy_consent_at`, `privacy_notice_version`, `age_confirmed`, `privacy_accepted`, `matches_seen_at` | REQ-FUNC-001..004, REQ-FUNC-018, REQ-SEC-001, REQ-COMP-001 |
+| `users` | Candidates and recruiters | `email` (unique), `password_hash`, `role`, `company_id`, `privacy_consent_at`, `privacy_notice_version`, `age_confirmed`, `privacy_accepted`, `matches_seen_at`, `last_sign_in_at` | REQ-FUNC-001..004, REQ-FUNC-018, REQ-SEC-001, REQ-COMP-001 |
 | `companies` | Company shared by one or more recruiters | `name`, `sector` | REQ-FUNC-003, REQ-ML-002 |
 | `invitation_codes` | Single-use codes to join an existing company | `company_id`, `code` (unique), `created_by_id`, `used_by_id`, `used_at` | REQ-FUNC-025 |
 | `candidate_profiles` | Optional candidate background | `education_level`, `years_experience` (all nullable) | REQ-FUNC-005..006 |
@@ -168,7 +169,7 @@ check and the privacy notice; the backend then stores `age_confirmed` and
 | `users (company_id)`, `cards (company_id)` | Company members and cards | REQ-FUNC-003, REQ-SEC-003 |
 | `reports (target_type, target_id)` | Finding reports about one target | REQ-FUNC-023 |
 | `revoked_tokens (jti)` (primary key) | Checking whether a token was revoked, on every authenticated request | REQ-SEC-002 |
-| `revoked_tokens (expires_at)` | Removing expired rows (no cleanup job exists yet, open issue 7) | REQ-SEC-002 |
+| `revoked_tokens (expires_at)` | Removing expired rows at every sign-out | REQ-SEC-002 |
 
 ## 6. Privacy and Deletion
 
@@ -276,11 +277,12 @@ Each node label has a uniqueness constraint on `id`.
 
 ### 7.4 Use in ranking
 
-The matching service (Nils) combines both scores:
+The matching service (Nils) is to combine both scores (proposal in
+[neo4j-graph.md section 8](neo4j-graph.md); not in `main.py` yet):
 
 ```text
-score = tag-overlap score (PostgreSQL, REQ-ML-001..004)
-      + weight × number of similar candidates who liked the card (Neo4j)
+score = semantic similarity of profile and card text (PostgreSQL data, REQ-ML-001)
+      + weight × normalised number of similar candidates who liked the card (Neo4j)
 ```
 
 If Neo4j does not answer in time, the matching service uses the PostgreSQL score
@@ -322,13 +324,13 @@ To change the schema:
 |---|-------|-------|--------|
 | 1 | Update the backlog with the actual database and architecture work already completed. | Jean-Baptiste | Open |
 | 2 | Define the canonical PostgreSQL-to-Neo4j field mapping and deduplication rules. | Alba, Levis | Closed (2026-12-03): section 7.2, implemented in `graph_sync.py`. |
-| 3 | Select and evaluate the matching algorithm on synthetic graph fixtures. | Nils | Closed (2026-11-11): the algorithm was selected in SRS Appendix B issue 2 (weighted tag overlap plus graph co-like score, section 7.4). Evaluation on synthetic fixtures continues under issue 5 and REQ-ML-007. |
+| 3 | Select and evaluate the matching algorithm on synthetic graph fixtures. | Nils | Closed (2026-11-11): the algorithm was selected in SRS Appendix B issue 2 (since 2026-11-25 the semantic similarity between the candidate's profile and the card text (Sentence Transformers `all-MiniLM-L6-v2`, cosine similarity), plus the graph co-like score, section 7.4). Evaluation on synthetic fixtures continues under issue 5 and REQ-ML-007. |
 | 4 | Implement the Neo4j pipeline, including freshness, retry, idempotency and deletion checks. | Alba, Levis | Partly done (2026-12-03): `graph_sync.py` covers retry, idempotency, deletion and count checks, tested on synthetic data. Neo4j added to Docker Compose (2026-12-07). Closed (2026-12-10): the `graph-sync` Compose service runs the sync every 5 minutes (`GRAPH_SYNC_INTERVAL_S`, default 300); interval to confirm with Nils. |
 | 5 | Load synthetic seed data with overlapping candidate likes so graph ranking has patterns to find. | Alba, Nils | In progress: `npm run db:seed` creates shared likes from matching backgrounds; Nils to confirm they are enough for REQ-ML-007. |
 | 6 | Confirm the GDPR retention and deletion policy for both stores. | Team | Closed (2026-11-11): duplicate of SRS Appendix B issue 1, closed by REQ-FUNC-004 (24 h deletion), REQ-COMP-001 (retention periods) and REQ-ML-008. |
-| 7 | Decide how sign-out and account deletion invalidate tokens (REQ-SEC-002); a `users.tokens_valid_after` column is proposed. | Alba, Jean-Baptiste | Partly done (2026-11-21): sign-out is implemented with the `revoked_tokens` denylist (migration `20261121180737_match_per_recruiter`). Still open: invalidating all of a user's tokens on account deletion, and a job that removes rows past `expires_at` (nothing deletes them yet, so the table only grows). |
+| 7 | Decide how sign-out and account deletion invalidate tokens (REQ-SEC-002); a `users.tokens_valid_after` column is proposed. | Alba, Jean-Baptiste | Partly done (2026-11-21): sign-out is implemented with the `revoked_tokens` denylist (migration `20261121180737_match_per_recruiter`). Expired rows are deleted at every sign-out (2026-12-10). Still open: invalidating all of a user's tokens on account deletion (Jean-Baptiste, with the account-deletion route). |
 | 8 | Keep matches visible as "Account deleted" for the other party (REQ-FUNC-004). Related: SRS open issues 6 (what remains of a deleted account) and 11 (Iteration 1 criteria). | Alba, Jean-Baptiste | Schema done (2026-12-03, migration `20261203040100_keep_matches_of_deleted_accounts`); the account-deletion route is pending (Jean-Baptiste). `matches.candidate_id` and `matches.recruiter_id` are nullable with `ON DELETE SET NULL`; a `CHECK` keeps at least one of them set, so before deleting a user the backend must delete the matches whose other party is already `NULL`; otherwise the deletion fails. The app shows "Account deleted" when the other party's column is `NULL`, so no identifier of the deleted user remains. The deleted user's messages still cascade through `messages.sender_id`. Because `applications` hang off the match and would no longer cascade, the deletion transaction removes the deleted candidate's applications and CV files explicitly. Proposed to the team as the answer to SRS issue 6. |
-| 9 | Record inactivity for the 12-month retention rule (REQ-COMP-001). | Alba, Jean-Baptiste | Decided (2026-12-03): activity is the last successful sign-in (SRS v1.1). Pending: a `users.last_sign_in_at` column that the backend sets at sign-in. |
+| 9 | Record inactivity for the 12-month retention rule (REQ-COMP-001). | Alba, Jean-Baptiste | Done (2026-12-10): migration `20261210063305_last_sign_in_at` adds `users.last_sign_in_at` (existing users start from `created_at`); set at registration and at every successful login. Still open: the job that deletes inactive accounts (SRS Appendix B issue 8). |
 | 10 | Record the 18+ confirmation given at registration (REQ-FUNC-001). | Alba, Jean-Baptiste | Implemented differently (2026-11-21): migration `20261121180737_match_per_recruiter` adds `users.age_confirmed boolean NOT NULL DEFAULT false` (and `privacy_accepted`), not the decided `adult_confirmed_at timestamptz NOT NULL`. The flag records that the user confirmed but not when; `users.created_at` gives the same time for now, because the backend refuses registration without the confirmation. To confirm with Jean-Baptiste whether the boolean is enough or a timestamp is still needed. |
 | 11 | Allow one match per accepting recruiter (REQ-FUNC-017). Iteration 2. | Alba, Jean-Baptiste | Partly done (2026-11-21): migration `20261121180737_match_per_recruiter` replaces `UNIQUE (candidate_id, card_id)` on `matches` with `UNIQUE (candidate_id, recruiter_id, card_id)`. Migration `20261203040000_recruiter_decisions` (2026-12-03) adds the `recruiter_decisions` table, with one decision per swipe and recruiter. Still pending: the recruiter routes must read and write it instead of `swipes.decision` and `swipes.decided_at` (Jean-Baptiste); a later migration then drops those two columns. SRS v1.1 settles the interested list (REQ-FUNC-016): a decision removes the candidate only from that recruiter's list. |
 | 12 | Store what each user has already seen, so the app can show match and like indicators (REQ-FUNC-018, REQ-FUNC-024). Iteration 2. | Alba, Jean-Baptiste | Partly done (2026-12-03): `users.matches_seen_at` covers the match indicator (REQ-FUNC-018); the backend must set it when the user opens the matches list (Jean-Baptiste). The like indicator (REQ-FUNC-024, Iteration 3) is still open. |

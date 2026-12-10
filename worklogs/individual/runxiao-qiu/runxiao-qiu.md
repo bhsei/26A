@@ -268,3 +268,41 @@
   `graph_sync.py`, signed in as `matching_readonly`, copied the seeded data
   with counts matching PostgreSQL. Running the sync on a schedule is still
   pending.
+
+## 2026-12-10
+
+### Neo4j v0.4 integration
+
+- **Commit:** `fa8d574`
+- **Work:** Merged the useful parts of Levis's v0.4 draft into the graph sync
+  (configuration check, role logging, tag labels, text ids) and added his
+  ranking queries, graph design and validation notes to the repository.
+- **Evidence:** `src/matching-service/graph_sync/`,
+  `docs/design/neo4j-graph.md`, `docs/testing/NEO4J_GRAPH_TEST.md`
+- **Result:** In a separate Compose stack the sync copied the seed data with
+  matching counts, a second run changed nothing, and a deleted candidate left
+  the graph while every rebuild was forced to fail.
+
+### Scheduled graph sync
+
+- **Commit:** `a5e9776`
+- **Work:** Added the `graph-sync` Compose service, which runs the sync every
+  5 minutes (REQ-ML-008), closing database open issue 4.
+- **Evidence:** `docker-compose.yml`,
+  `src/matching-service/graph_sync/Dockerfile`, `docs/design/database.md`
+- **Result:** Two automatic runs in Docker both matched PostgreSQL. The
+  interval is to be confirmed with Nils.
+
+### Inactivity date, token cleanup and SRS v1.2
+
+- **Work:** Added `users.last_sign_in_at` for the 12-month inactivity rule
+  (REQ-COMP-001), set at registration and at every login; expired
+  `revoked_tokens` rows are now deleted at sign-out (REQ-SEC-002). Updated the
+  database design to v0.9 and the SRS to v1.2: the ranking is described as
+  the semantic similarity, and Appendix B issue 6 is closed.
+- **Evidence:** `src/backend/prisma/migrations/20261210063305_last_sign_in_at/`,
+  `src/backend/src/routes/auth.ts`, `docs/design/database.md`,
+  `docs/requirements/SRS.md`
+- **Result:** Typecheck and all 26 backend tests pass. Against the local
+  database a login updated `last_sign_in_at` (a wrong password did not), and
+  a sign-out removed the expired row while the signed-out token was refused.

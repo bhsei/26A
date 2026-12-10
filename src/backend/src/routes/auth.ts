@@ -142,6 +142,8 @@ export async function authRoutes(app: FastifyInstance, options: AuthRouteOptions
     if (!user || !(await verifyPassword(body.password, user.passwordHash))) {
       throw new ApiError(401, "UNAUTHORIZED", "Email or password is incorrect");
     }
+    // Activity for the 12-month inactivity rule (REQ-COMP-001).
+    await prisma.user.update({ where: { id: user.id }, data: { lastSignInAt: new Date() } });
     const token = await signUserToken(config.jwtSecret, authUser(user));
     return {
       user: {
@@ -182,6 +184,9 @@ export async function authRoutes(app: FastifyInstance, options: AuthRouteOptions
         update: {},
       });
     }
+    // Expired tokens are rejected by their signature check anyway, so their
+    // denylist rows are no longer needed; this keeps the table small.
+    await prisma.revokedToken.deleteMany({ where: { expiresAt: { lt: new Date() } } });
     return reply.status(204).send();
   });
 }
