@@ -201,7 +201,9 @@ Owners: Levis (graph) and Alba (sync). The sync is implemented in
 [`src/matching-service/graph_sync/`](../../src/matching-service/graph_sync/).
 Neo4j runs in Docker Compose (`neo4j` service, browser at
 `http://localhost:7474`). Still planned: a process that runs the sync on a
-schedule, and its use in ranking.
+schedule, and its use in ranking. Detailed graph design and the ranking
+proposal: [neo4j-graph.md](neo4j-graph.md); validation steps:
+[NEO4J_GRAPH_TEST.md](../testing/NEO4J_GRAPH_TEST.md).
 
 ### 7.1 Why a graph
 

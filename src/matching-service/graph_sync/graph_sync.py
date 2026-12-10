@@ -12,18 +12,23 @@ Every run:
   3. compares the counts with PostgreSQL.
 
 Usage:
-  python graph_sync.py             # single run, exit code 0 = success
+  python graph_sync.py             # single run: exit code 0 = success,
+                                   # 1 = sync failed, 2 = configuration error
   python graph_sync.py --loop 300  # every 300 s, survives failures
 
 Setup and environment variables: README.md in this directory.
 """
 
+import argparse
 import logging
 import os
 import sys
 import time
+from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 import psycopg
+from dotenv import load_dotenv
 from neo4j import GraphDatabase
 
 logging.basicConfig(level=logging.INFO,
@@ -32,17 +37,50 @@ logging.basicConfig(level=logging.INFO,
 log = logging.getLogger("graph_sync")
 logging.getLogger("neo4j").setLevel(logging.WARNING)  # hide "already exists" notices
 
+
+def _load_root_env():
+    """Load the nearest .env (the repository one) for local runs. Variables
+    already set, e.g. by Docker Compose, are never overridden."""
+    for parent in list(Path(__file__).resolve().parents)[:4]:
+        env_file = parent / ".env"
+        if env_file.is_file():
+            load_dotenv(dotenv_path=env_file)
+            return env_file
+    return None
+
+
+ENV_FILE = _load_root_env()
+
 BATCH = 1000
 RETRIES = 3          # REQ-ML-008: three retries before keeping the previous graph
 BACKOFF_S = 5        # waits 5 s, 10 s, 15 s between attempts
+EXPECTED_PG_ROLE = "matching_readonly"
 
-# Prisma's "?schema=public" is not a valid psycopg parameter.
-DATABASE_URL = os.environ.get("MATCHING_DATABASE_URL", "").split("?")[0]
 NEO4J_URI = os.environ.get("NEO4J_URI", "bolt://localhost:7687")
 NEO4J_AUTH = (os.environ.get("NEO4J_USER", "neo4j"),
               os.environ.get("NEO4J_PASSWORD", ""))
 
 FAIL_REBUILD = os.environ.get("GRAPH_SYNC_FAIL_REBUILD") == "1"   # TEST ONLY
+
+
+def database_url():
+    """MATCHING_DATABASE_URL without Prisma's "?schema=" parameter, which
+    psycopg rejects (same rule as main.py)."""
+    raw = os.environ.get("MATCHING_DATABASE_URL")
+    if not raw:
+        raise RuntimeError("MATCHING_DATABASE_URL must be set (read-only role)")
+    parsed = urlparse(raw)
+    query = parse_qs(parsed.query)
+    query.pop("schema", None)
+    return urlunparse(parsed._replace(query=urlencode(query, doseq=True)))
+
+
+def check_config():
+    url = database_url()
+    if len(NEO4J_AUTH[1]) < 8:
+        raise RuntimeError("NEO4J_PASSWORD must have at least 8 characters")
+    return url
+
 
 # ================================================================== filters
 # Deleted accounts have no row left in users (REQ-FUNC-004).
@@ -59,7 +97,8 @@ SWIPE_ACTIONS = {
 
 # ====================================================================== SQL
 # camelCase aliases MUST be double-quoted, otherwise PostgreSQL folds them to
-# lowercase and the Cypher side reads null.
+# lowercase and the Cypher side reads null. Every id is cast to text, so
+# graph keys equal the cardId strings of POST /internal/matching/rank.
 SQL_CANDIDATE_IDS = f"SELECT u.id::text AS id FROM users u WHERE {ACTIVE_CANDIDATE}"
 
 
@@ -94,19 +133,20 @@ STEPS = [
      "UNWIND $rows AS r MERGE (n:Card {id: r.id}) "
      "SET n.kind = r.kind, n.status = r.status, n.publishedAt = r.publishedAt, "
      "n.syncId = $sid RETURN count(n) AS n"),
-    ("Tag", "SELECT t.id, t.type::text AS type, t.slug FROM tags t",
+    ("Tag", "SELECT t.id::text AS id, t.type::text AS type, t.label FROM tags t",
      "UNWIND $rows AS r MERGE (n:Tag {id: r.id}) "
-     "SET n.type = r.type, n.slug = r.slug, n.syncId = $sid RETURN count(n) AS n"),
+     "SET n.type = r.type, n.label = r.label, n.syncId = $sid REMOVE n.slug "
+     "RETURN count(n) AS n"),
     ("BELONGS_TO",
      'SELECT c.id::text AS "cardId", c.company_id::text AS "companyId" '
      f"FROM cards c WHERE c.company_id IS NOT NULL AND {LIVE_CARD}",
      rel_cypher("Card", "cardId", "BELONGS_TO", "Company", "companyId")),
     ("TAGGED_WITH",
-     'SELECT ct.card_id::text AS "cardId", ct.tag_id AS "tagId" '
+     'SELECT ct.card_id::text AS "cardId", ct.tag_id::text AS "tagId" '
      f"FROM card_tags ct JOIN cards c ON c.id = ct.card_id WHERE {LIVE_CARD}",
      rel_cypher("Card", "cardId", "TAGGED_WITH", "Tag", "tagId")),
     ("INTERESTED_IN",
-     'SELECT ct.candidate_id::text AS "candidateId", ct.tag_id AS "tagId" '
+     'SELECT ct.candidate_id::text AS "candidateId", ct.tag_id::text AS "tagId" '
      "FROM candidate_tags ct JOIN users u ON u.id = ct.candidate_id "
      f"WHERE {ACTIVE_CANDIDATE}",
      rel_cypher("Candidate", "candidateId", "INTERESTED_IN", "Tag", "tagId")),
@@ -146,6 +186,18 @@ def copy(pg, neo, sql, cypher, sid):
             written += neo.execute_write(_write, cypher, batch, sid)
             read += len(batch)
     return read, written
+
+
+def log_pg_role(pg):
+    """Evidence that the sync never runs as the owner role."""
+    with pg.cursor() as cur:
+        cur.execute("SELECT current_user")
+        role = cur.fetchone()[0]
+    if role == EXPECTED_PG_ROLE:
+        log.info("postgres role: %s (read-only)", role)
+    else:
+        log.warning("postgres role: %s, expected %s: check MATCHING_DATABASE_URL",
+                    role, EXPECTED_PG_ROLE)
 
 
 def check_swipe_actions(pg):
@@ -210,16 +262,18 @@ def verify(neo, expected):
 
 
 # =================================================================== driver
-def sync_once():
+def sync_once(db_url):
     t0 = time.time()
     sid = int(t0 * 1000)
     with GraphDatabase.driver(NEO4J_URI, auth=NEO4J_AUTH) as driver, \
-            psycopg.connect(DATABASE_URL, options="-c default_transaction_read_only=on") as pg, \
+            psycopg.connect(db_url, connect_timeout=3,
+                            options="-c default_transaction_read_only=on") as pg, \
             driver.session() as neo:
         pg.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ  # one snapshot
 
         for cypher in CONSTRAINTS:
             neo.run(cypher).consume()
+        log_pg_role(pg)
         check_swipe_actions(pg)
 
         for attempt in range(1, RETRIES + 2):
@@ -247,18 +301,28 @@ def sync_once():
 
 
 def main():
-    if "--loop" in sys.argv:
-        interval = int(sys.argv[sys.argv.index("--loop") + 1])
-        log.info("loop mode: every %ds", interval)
+    parser = argparse.ArgumentParser(description="Copy PostgreSQL into the Neo4j graph.")
+    parser.add_argument("--loop", type=int, metavar="SECONDS",
+                        help="run forever, every SECONDS seconds")
+    args = parser.parse_args()
+    try:
+        db_url = check_config()
+    except RuntimeError as exc:
+        log.error("configuration error: %s", exc)
+        sys.exit(2)
+    log.info("environment: %s", ENV_FILE or "process environment only")
+
+    if args.loop:
+        log.info("loop mode: every %ds", args.loop)
         while True:
             try:
-                sync_once()
+                sync_once(db_url)
             except Exception:                              # noqa: BLE001
-                log.exception("sync run failed; next run in %ds", interval)
-            time.sleep(interval)
+                log.exception("sync run failed; next run in %ds", args.loop)
+            time.sleep(args.loop)
     else:
         try:
-            ok = sync_once()
+            ok = sync_once(db_url)
         except Exception:                                  # noqa: BLE001
             log.exception("sync run failed")
             ok = False
