@@ -1,6 +1,5 @@
 # Local development services for AdoptAJob.
-# Values come from the root .env file (copy .env.example). Later commits add
-# the backend and matching-service containers to this file.
+# Values come from the root .env file (copy .env.example).
 
 name: adoptajob
 
@@ -90,6 +89,26 @@ services:
       timeout: 3s
       retries: 10
       start_period: 10s
+
+  # Copies PostgreSQL into Neo4j every GRAPH_SYNC_INTERVAL_S seconds
+  # (default 300; REQ-ML-008 and database.md open issue 4 ask for at most
+  # 15 minutes). Reads as matching_readonly. A failed run is logged and
+  # retried at the next interval.
+  graph-sync:
+    build:
+      context: ./src/matching-service/graph_sync
+    restart: unless-stopped
+    command: ["python", "graph_sync.py", "--loop", "${GRAPH_SYNC_INTERVAL_S:-300}"]
+    environment:
+      MATCHING_DATABASE_URL: postgresql://matching_readonly:${MATCHING_DB_PASSWORD:?Set MATCHING_DB_PASSWORD in .env}@postgres:5432/${POSTGRES_DB}?schema=public
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
 
 volumes:
   postgres-data:
