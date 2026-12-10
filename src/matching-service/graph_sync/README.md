@@ -13,6 +13,16 @@ Start Neo4j and PostgreSQL from the repository root with
 `docker compose up -d postgres neo4j`; the Neo4j browser is at
 `http://localhost:7474` (user `neo4j`, password `NEO4J_PASSWORD` from `.env`).
 
+## Scheduled sync (Docker Compose)
+
+`docker compose up -d graph-sync` builds this directory's `Dockerfile` and runs
+the sync every 5 minutes, as `matching_readonly`. Set `GRAPH_SYNC_INTERVAL_S`
+in `.env` to change the interval (REQ-ML-008 allows at most 15 minutes).
+Follow it with `docker compose logs -f graph-sync`. A failed run is logged and
+retried at the next interval.
+
+## Manual run
+
 ```bash
 pip install -r requirements.txt
 python graph_sync.py             # one run: 0 = success, 1 = failed, 2 = bad settings

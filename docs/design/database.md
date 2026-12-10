@@ -200,8 +200,8 @@ check and the privacy notice; the backend then stores `age_confirmed` and
 Owners: Levis (graph) and Alba (sync). The sync is implemented in
 [`src/matching-service/graph_sync/`](../../src/matching-service/graph_sync/).
 Neo4j runs in Docker Compose (`neo4j` service, browser at
-`http://localhost:7474`). Still planned: a process that runs the sync on a
-schedule, and its use in ranking. Detailed graph design and the ranking
+`http://localhost:7474`). The `graph-sync` Compose service runs the sync every
+5 minutes (`GRAPH_SYNC_INTERVAL_S`). Still planned: its use in ranking.
 proposal: [neo4j-graph.md](neo4j-graph.md); validation steps:
 [NEO4J_GRAPH_TEST.md](../testing/NEO4J_GRAPH_TEST.md).
 
@@ -323,7 +323,7 @@ To change the schema:
 | 1 | Update the backlog with the actual database and architecture work already completed. | Jean-Baptiste | Open |
 | 2 | Define the canonical PostgreSQL-to-Neo4j field mapping and deduplication rules. | Alba, Levis | Closed (2026-12-03): section 7.2, implemented in `graph_sync.py`. |
 | 3 | Select and evaluate the matching algorithm on synthetic graph fixtures. | Nils | Closed (2026-11-11): the algorithm was selected in SRS Appendix B issue 2 (weighted tag overlap plus graph co-like score, section 7.4). Evaluation on synthetic fixtures continues under issue 5 and REQ-ML-007. |
-| 4 | Implement the Neo4j pipeline, including freshness, retry, idempotency and deletion checks. | Alba, Levis | Partly done (2026-12-03): `graph_sync.py` covers retry, idempotency, deletion and count checks, tested on synthetic data. Neo4j added to Docker Compose (2026-12-07). Still pending: running the sync at least every 15 minutes. |
+| 4 | Implement the Neo4j pipeline, including freshness, retry, idempotency and deletion checks. | Alba, Levis | Partly done (2026-12-03): `graph_sync.py` covers retry, idempotency, deletion and count checks, tested on synthetic data. Neo4j added to Docker Compose (2026-12-07). Closed (2026-12-10): the `graph-sync` Compose service runs the sync every 5 minutes (`GRAPH_SYNC_INTERVAL_S`, default 300); interval to confirm with Nils. |
 | 5 | Load synthetic seed data with overlapping candidate likes so graph ranking has patterns to find. | Alba, Nils | In progress: `npm run db:seed` creates shared likes from matching backgrounds; Nils to confirm they are enough for REQ-ML-007. |
 | 6 | Confirm the GDPR retention and deletion policy for both stores. | Team | Closed (2026-11-11): duplicate of SRS Appendix B issue 1, closed by REQ-FUNC-004 (24 h deletion), REQ-COMP-001 (retention periods) and REQ-ML-008. |
 | 7 | Decide how sign-out and account deletion invalidate tokens (REQ-SEC-002); a `users.tokens_valid_after` column is proposed. | Alba, Jean-Baptiste | Partly done (2026-11-21): sign-out is implemented with the `revoked_tokens` denylist (migration `20261121180737_match_per_recruiter`). Still open: invalidating all of a user's tokens on account deletion, and a job that removes rows past `expires_at` (nothing deletes them yet, so the table only grows). |
