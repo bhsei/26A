@@ -1,0 +1,55 @@
+name: Backend CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql://adoptajob:local-only@localhost:5432/adoptajob?schema=public
+      JWT_SECRET: ci-only-secret-that-is-never-used-outside-tests
+      MATCHING_SERVICE_API_KEY: ci-only-matching-key
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: src/backend/package-lock.json
+      - name: Install locked backend dependencies
+        working-directory: src/backend
+        run: npm ci
+      - name: Generate Prisma client
+        working-directory: src/backend
+        run: npm run db:generate
+      - name: Validate Prisma schema
+        working-directory: src/backend
+        run: npm run db:validate
+      - name: Type-check backend
+        working-directory: src/backend
+        run: npm run typecheck
+      - name: Run backend tests and collect coverage
+        working-directory: src/backend
+        run: npm run test:coverage
+      - name: Upload backend coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: src/backend/coverage/
+          if-no-files-found: ignore
+      - name: Build backend
+        working-directory: src/backend
+        run: npm run build
+      - name: Lint OpenAPI contract
+        run: npx --yes @redocly/cli@1.34.5 lint docs/design/openapi.yaml
