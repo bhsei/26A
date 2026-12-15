@@ -3,3 +3,7 @@ uvicorn
 psycopg[binary]
 python-dotenv
 sentence-transformers
+neo4j
+pytest
+pytest-cov
+httpx

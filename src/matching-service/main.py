@@ -1,25 +1,26 @@
+import logging
 import os
+import secrets
 import threading
 from collections import OrderedDict
 from pathlib import Path
 from typing import Optional
-from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
-from dotenv import load_dotenv
+from urllib.parse import parse_qs, urlencode, urlunparse, urlparse
+
 import psycopg
+import torch
+from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, Header, HTTPException, Response, status
+from neo4j import GraphDatabase
 from psycopg.rows import dict_row
-import logging
-from fastapi import FastAPI, Header, Depends, HTTPException, Response, status
 from pydantic import BaseModel
 from sentence_transformers import SentenceTransformer, util
-import secrets
-import torch
-
 
 # Load .env file from the repository root (26A/.env) when running locally
 env_path = Path(__file__).resolve().parents[2] / ".env"
 if env_path.exists():
     load_dotenv(dotenv_path=env_path)
-    
+
 
 def get_clean_database_url() -> str:
     raw_url = os.getenv("MATCHING_DATABASE_URL")
@@ -35,33 +36,70 @@ def get_clean_database_url() -> str:
 DATABASE_URL = get_clean_database_url()
 MATCHING_API_KEY = os.getenv("MATCHING_SERVICE_API_KEY")
 
+NEO4J_URI = os.getenv("NEO4J_URI", "bolt://localhost:7687")
+NEO4J_USER = os.getenv("NEO4J_USER", "neo4j")
+NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "")
+NEO4J_QUERY_TIMEOUT = float(os.getenv("NEO4J_QUERY_TIMEOUT", "0.25"))  # 250 ms max
+
+RED_FLAG_SIMILARITY_THRESHOLD = float(os.getenv("RED_FLAG_SIMILARITY_THRESHOLD", "0.70"))
+GREEN_FLAG_WEIGHT = float(os.getenv("GREEN_FLAG_WEIGHT", "0.1"))
+GRAPH_COLLAB_WEIGHT = float(os.getenv("GRAPH_COLLAB_WEIGHT", "0.15"))
+
 app = FastAPI()
 
 logger = logging.getLogger("matching-service")
 logging.basicConfig(level=logging.INFO)
 
+
 def verify_api_key(x_api_key: Optional[str] = Header(default=None)):
-    # If the environment variable is not configured on the server side, we block it for security reasons.
     if not MATCHING_API_KEY:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Matching service API key is not configured",
         )
-    # Constant-time verification (avoids timing attacks)
     if not x_api_key or not secrets.compare_digest(x_api_key, MATCHING_API_KEY):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing X-API-Key",
         )
 
-# Load the Sentence Transformer model once at startup
-model = SentenceTransformer("all-MiniLM-L6-v2")
 
-# Embeddings cache: text -> vector. A card's text only changes when the card or
-# its tags change, so each text is encoded once and reused by every request
-# (REQ-PERF-001). Keyed by the text itself, so an edited card is re-encoded
-# automatically. The lock lets one request at a time run the model: parallel
-# encodes on CPU slow each other down.
+# Lazy/singleton model loader so unit tests can mock it without downloading weights
+_model: Optional[SentenceTransformer] = None
+_model_lock = threading.Lock()
+
+
+def get_model() -> SentenceTransformer:
+    global _model
+    if _model is None:
+        with _model_lock:
+            if _model is None:
+                _model = SentenceTransformer("all-MiniLM-L6-v2")
+    return _model
+
+
+# Lazy/singleton Neo4j driver with tight timeout for fast fallback
+_neo4j_driver = None
+_neo4j_lock = threading.Lock()
+
+
+def get_neo4j_driver():
+    global _neo4j_driver
+    if not NEO4J_PASSWORD:
+        return None
+    if _neo4j_driver is None:
+        with _neo4j_lock:
+            if _neo4j_driver is None:
+                _neo4j_driver = GraphDatabase.driver(
+                    NEO4J_URI,
+                    auth=(NEO4J_USER, NEO4J_PASSWORD),
+                    connection_timeout=0.3,
+                    max_transaction_retry_time=0.2,
+                )
+    return _neo4j_driver
+
+
+# Embeddings cache: text -> vector (REQ-PERF-001)
 EMBEDDING_CACHE_SIZE = int(os.getenv("EMBEDDING_CACHE_SIZE", "50000"))
 _embedding_cache: "OrderedDict[str, torch.Tensor]" = OrderedDict()
 _embedding_lock = threading.Lock()
@@ -69,10 +107,13 @@ _embedding_lock = threading.Lock()
 
 def embed(texts: list[str]) -> torch.Tensor:
     """Embeddings of `texts`, in order, encoding only texts not seen before."""
+    if not texts:
+        return torch.empty((0, 384))
     with _embedding_lock:
         missing = [t for t in dict.fromkeys(texts) if t not in _embedding_cache]
         if missing:
-            for text, vector in zip(missing, model.encode(missing, convert_to_tensor=True)):
+            encoded = get_model().encode(missing, convert_to_tensor=True)
+            for text, vector in zip(missing, encoded):
                 _embedding_cache[text] = vector
         for text in texts:
             _embedding_cache.move_to_end(text)
@@ -80,6 +121,50 @@ def embed(texts: list[str]) -> torch.Tensor:
         while len(_embedding_cache) > EMBEDDING_CACHE_SIZE:
             _embedding_cache.popitem(last=False)
     return vectors
+
+
+def build_card_text(card: dict, tags_str: str) -> str:
+    return (
+        f"{card['title']}. {card.get('description') or ''} "
+        f"Location: {card.get('location') or ''}. "
+        f"Contract: {card.get('contract_type') or ''}. Tags: {tags_str}"
+    )
+
+
+def get_collaborative_scores(candidate_id: str, card_ids: list[str]) -> dict[str, float]:
+    """
+    Query Neo4j for 'people who liked the same jobs' collaborative filtering signal.
+    Returns normalized scores in [0.0, 1.0] per cardId.
+    Falls back immediately to empty dict if Neo4j is slow, unreachable, or unconfigured.
+    """
+    if not card_ids:
+        return {}
+    driver = get_neo4j_driver()
+    if driver is None:
+        return {}
+
+    cypher = """
+    MATCH (me:Candidate {id: $candidateId})-[:LIKED|GREEN_FLAGGED]->(liked:Card)
+          <-[:LIKED|GREEN_FLAGGED]-(other:Candidate)
+          -[:LIKED|GREEN_FLAGGED]->(rec:Card)
+    WHERE rec.id IN $cardIds AND other.id <> $candidateId
+    RETURN rec.id AS cardId, count(DISTINCT other) AS coLikes
+    """
+    try:
+        with driver.session() as session:
+            result = session.run(
+                cypher,
+                {"candidateId": candidate_id, "cardIds": [str(cid) for cid in card_ids]},
+                timeout=NEO4J_QUERY_TIMEOUT,
+            )
+            counts = {str(record["cardId"]): int(record["coLikes"]) for record in result}
+        if not counts:
+            return {}
+        max_likes = max(counts.values())
+        return {cid: (count / max_likes) for cid, count in counts.items()}
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Neo4j collaborative lookup failed or timed out; falling back (%s)", type(exc).__name__)
+        return {}
 
 
 class RankRequest(BaseModel):
@@ -95,14 +180,14 @@ def get_recommended_feed(candidate_id: str, limit: Optional[int] = None):
             # -------------------------------------------------------------
             cur.execute(
                 """
-                SELECT c.* 
+                SELECT c.*
                 FROM cards c
                 WHERE c.status = 'PUBLISHED'
                   AND c.published_at IS NOT NULL
                   AND NOT EXISTS (
-                      SELECT 1 
-                      FROM swipes s 
-                      WHERE s.card_id = c.id 
+                      SELECT 1
+                      FROM swipes s
+                      WHERE s.card_id = c.id
                         AND s.candidate_id = %s::uuid
                   )
                 """,
@@ -114,7 +199,7 @@ def get_recommended_feed(candidate_id: str, limit: Optional[int] = None):
                 return []
 
             # -------------------------------------------------------------
-            # 2. FETCH CANDIDATE PROFILE & TAGS (Candidate & Cards)
+            # 2. FETCH CANDIDATE PROFILE, TAGS & FLAG SWIPES
             # -------------------------------------------------------------
             cur.execute(
                 """
@@ -128,7 +213,7 @@ def get_recommended_feed(candidate_id: str, limit: Optional[int] = None):
 
             cur.execute(
                 """
-                SELECT t.label, t.type 
+                SELECT t.label, t.type
                 FROM candidate_tags ct
                 JOIN tags t ON t.id = ct.tag_id
                 WHERE ct.candidate_id = %s::uuid
@@ -137,23 +222,25 @@ def get_recommended_feed(candidate_id: str, limit: Optional[int] = None):
             )
             candidate_tags = cur.fetchall()
 
-            # Cold-start fallback: no tags or profile info -> sort by published_at DESC
-            has_profile_info = profile and (
-                profile.get("education_level") or profile.get("years_experience") is not None
+            # Fetch candidate's RED_FLAG and GREEN_FLAG cards to apply company blocks and boosts
+            cur.execute(
+                """
+                SELECT s.action::text AS action, c.id, c.company_id, c.kind::text AS kind,
+                       c.title, c.description, c.location, c.contract_type
+                FROM swipes s
+                JOIN cards c ON c.id = s.card_id
+                WHERE s.candidate_id = %s::uuid
+                  AND s.action IN ('RED_FLAG', 'GREEN_FLAG')
+                """,
+                (candidate_id,),
             )
-            if not candidate_tags and not has_profile_info:
-                eligible_cards.sort(
-                    key=lambda c: c["published_at"].timestamp() if c["published_at"] else 0,
-                    reverse=True,
-                )
-                selected = eligible_cards[:limit] if limit else eligible_cards
-                return [(card, 0.0) for card in selected]
+            flag_swipes = cur.fetchall()
 
-            card_ids = [c["id"] for c in eligible_cards]
-            # One row per card with its tag labels already joined: about
-            # 7 times fewer rows to convert than one row per tag (REQ-PERF-001).
-            # The fixed order keeps a card's text identical between requests,
-            # so its cached embedding is reused.
+            red_flag_cards = [r for r in flag_swipes if r["action"] == "RED_FLAG"]
+            green_flag_cards = [r for r in flag_swipes if r["action"] == "GREEN_FLAG"]
+
+            # Gather tags for both eligible cards and flagged cards in one deterministic query
+            all_card_ids = list({c["id"] for c in eligible_cards} | {c["id"] for c in flag_swipes})
             cur.execute(
                 """
                 SELECT ct.card_id, string_agg(t.label, ', ' ORDER BY t.type, t.label) AS labels
@@ -162,12 +249,60 @@ def get_recommended_feed(candidate_id: str, limit: Optional[int] = None):
                 WHERE ct.card_id = ANY(%s::uuid[])
                 GROUP BY ct.card_id
                 """,
-                (card_ids,),
+                (all_card_ids,),
             )
             card_tags_map = {row["card_id"]: row["labels"] for row in cur.fetchall()}
 
     # -------------------------------------------------------------
-    # 3. NLP SCORING WITH SENTENCE TRANSFORMERS (Embeddings)
+    # 3. RED FLAG FILTERING (Hide similar jobs from same company)
+    # -------------------------------------------------------------
+    if red_flag_cards:
+        blocked_company_ids = {
+            r["company_id"] for r in red_flag_cards if r.get("kind") == "COMPANY"
+        }
+        red_job_cards = [r for r in red_flag_cards if r.get("kind") != "COMPANY"]
+        red_job_texts = [build_card_text(r, card_tags_map.get(r["id"], "")) for r in red_job_cards]
+        red_job_embs = embed(red_job_texts) if red_job_texts else None
+
+        filtered_cards = []
+        for card in eligible_cards:
+            comp_id = card.get("company_id")
+            if comp_id in blocked_company_ids:
+                continue
+
+            # Check similarity against red-flagged jobs from the SAME company
+            same_company_red_indices = [
+                idx for idx, r in enumerate(red_job_cards) if r.get("company_id") == comp_id
+            ]
+            if same_company_red_indices and red_job_embs is not None:
+                card_emb = embed([build_card_text(card, card_tags_map.get(card["id"], ""))])[0]
+                company_red_embs = red_job_embs[same_company_red_indices]
+                max_red_sim = float(util.cos_sim(card_emb, company_red_embs).max())
+                if max_red_sim >= RED_FLAG_SIMILARITY_THRESHOLD:
+                    continue
+
+            filtered_cards.append(card)
+        eligible_cards = filtered_cards
+
+    if not eligible_cards:
+        return []
+
+    # -------------------------------------------------------------
+    # 4. COLD-START FALLBACK (if no profile, no tags, and no green flags)
+    # -------------------------------------------------------------
+    has_profile_info = profile and (
+        profile.get("education_level") or profile.get("years_experience") is not None
+    )
+    if not candidate_tags and not has_profile_info and not green_flag_cards:
+        eligible_cards.sort(
+            key=lambda c: c["published_at"].timestamp() if c["published_at"] else 0,
+            reverse=True,
+        )
+        selected = eligible_cards[:limit] if limit else eligible_cards
+        return [(card, 0.0) for card in selected]
+
+    # -------------------------------------------------------------
+    # 5. HYBRID SCORING: Semantic + Green Flags (REQ-ML-003) + Neo4j
     # -------------------------------------------------------------
     profile_parts = []
     if profile:
@@ -179,31 +314,52 @@ def get_recommended_feed(candidate_id: str, limit: Optional[int] = None):
         tags_desc = ", ".join(f"{t['label']} ({t['type'].lower()})" for t in candidate_tags)
         profile_parts.append(f"Skills and preferences: {tags_desc}")
 
+    has_semantic_profile = bool(profile_parts)
     candidate_text = "Candidate profile. " + ". ".join(profile_parts)
 
-    card_texts = []
-    for card in eligible_cards:
-        tags_str = card_tags_map.get(card["id"], "")
-        text = (
-            f"{card['title']}. {card.get('description') or ''} "
-            f"Location: {card.get('location') or ''}. "
-            f"Contract: {card.get('contract_type') or ''}. Tags: {tags_str}"
-        )
-        card_texts.append(text)
-
-    # Encode texts into dense vectors and compute cosine similarity
-    candidate_emb = embed([candidate_text])[0]
+    card_texts = [
+        build_card_text(card, card_tags_map.get(card["id"], "")) for card in eligible_cards
+    ]
     card_embs = embed(card_texts)
-    similarities = util.cos_sim(candidate_emb, card_embs)[0]
+
+    if has_semantic_profile:
+        candidate_emb = embed([candidate_text])[0]
+        base_similarities = util.cos_sim(candidate_emb, card_embs)[0]
+    else:
+        base_similarities = torch.zeros(len(eligible_cards))
+
+    # Green flags boost (REQ-ML-003)
+    green_boosts = torch.zeros(len(eligible_cards))
+    if green_flag_cards:
+        green_texts = [
+            build_card_text(g, card_tags_map.get(g["id"], "")) for g in green_flag_cards
+        ]
+        green_embs = embed(green_texts)
+        # Max similarity between each candidate card and any green-flagged card
+        green_sim_matrix = util.cos_sim(card_embs, green_embs)
+        max_green_sims = green_sim_matrix.max(dim=1).values
+        green_company_ids = {g.get("company_id") for g in green_flag_cards if g.get("company_id")}
+
+        for idx, card in enumerate(eligible_cards):
+            sim_val = max(0.0, float(max_green_sims[idx]))
+            company_bonus = 0.05 if card.get("company_id") in green_company_ids else 0.0
+            green_boosts[idx] = (GREEN_FLAG_WEIGHT * sim_val) + company_bonus
+
+    # Neo4j collaborative filtering ("people who liked the same jobs") with fast fallback
+    collab_scores = get_collaborative_scores(
+        candidate_id, [str(c["id"]) for c in eligible_cards]
+    )
 
     scored_cards = []
     for idx, card in enumerate(eligible_cards):
-        score = float(similarities[idx])
-        #card["score"] = round(score, 4)
-        scored_cards.append((score, card))
+        semantic_score = float(base_similarities[idx])
+        green_score = float(green_boosts[idx])
+        collab_score = GRAPH_COLLAB_WEIGHT * collab_scores.get(str(card["id"]), 0.0)
+        total_score = semantic_score + green_score + collab_score
+        scored_cards.append((total_score, card))
 
     # -------------------------------------------------------------
-    # 4. FINAL RANKING (Similarity score DESC, then published_at DESC)
+    # 6. FINAL RANKING (Total score DESC, then published_at DESC)
     # -------------------------------------------------------------
     scored_cards.sort(
         key=lambda item: (
@@ -245,7 +401,7 @@ def internal_rank(
 @app.get("/feed/{candidate_id}", dependencies=[Depends(verify_api_key)])
 def read_feed(candidate_id: str):
     ranked = get_recommended_feed(candidate_id)
-    cards = [card for card, _ in ranked]  # <-- On extrait juste la carte (sans le score)
+    cards = [card for card, _ in ranked]
     return {
         "success": True,
         "count": len(cards),
