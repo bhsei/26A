@@ -56,9 +56,24 @@ export function registerErrorHandler(app: FastifyInstance): void {
         message: "The request body or parameters are invalid",
       } satisfies ApiErrorBody);
     }
+    if (typeof error === "object" && error !== null && "statusCode" in error) {
+      const statusCode = (error as { statusCode?: unknown }).statusCode;
+      if (statusCode === 413) {
+        return reply.status(413).send({
+          code: "PAYLOAD_TOO_LARGE",
+          message: "The request payload is too large",
+        } satisfies ApiErrorBody);
+      }
+      if (statusCode === 400) {
+        return reply.status(400).send({
+          code: "BAD_REQUEST",
+          message: "The request body or parameters are invalid",
+        } satisfies ApiErrorBody);
+      }
+    }
 
     return reply.status(500).send({
-      code: "INTERNAL_ERROR",
+      code: "INTERNAL_SERVER_ERROR",
       message: "An unexpected error occurred",
     } satisfies ApiErrorBody);
   });

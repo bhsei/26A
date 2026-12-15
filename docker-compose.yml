@@ -57,6 +57,8 @@ services:
       MATCHING_SERVICE_URL: http://matching:4000
       MATCHING_TIMEOUT_MS: 1000
       MATCHING_SERVICE_API_KEY: ${MATCHING_SERVICE_API_KEY:?Set MATCHING_SERVICE_API_KEY in .env}
+      CV_STORAGE_PATH: /app/data/cvs
+      CV_UPLOADS_ENABLED: "true"
     ports:
       - "3000:3000"
     depends_on:
@@ -64,6 +66,8 @@ services:
         condition: service_healthy
       matching:
         condition: service_healthy
+    volumes:
+      - backend-cv-data:/app/data/cvs
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://localhost:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: 5s
@@ -118,3 +122,4 @@ services:
 volumes:
   postgres-data:
   neo4j-data:
+  backend-cv-data:

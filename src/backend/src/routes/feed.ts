@@ -156,7 +156,6 @@ export async function feedRoutes(app: FastifyInstance, options: FeedRouteOptions
         candidateId: user.id,
         cardId: card.id,
         action,
-        decision: action === "LIKE" && card.kind === "JOB" ? "PENDING" : null,
         idempotencyKey,
       },
     });

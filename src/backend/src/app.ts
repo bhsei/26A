@@ -10,6 +10,13 @@ import { loadConfig, type AppConfig } from "./config.js";
 import { candidateRoutes } from "./routes/candidate.js";
 import { recruiterRoutes } from "./routes/recruiter.js";
 import { matchRoutes } from "./routes/matches.js";
+import multipart from "@fastify/multipart";
+import { accountRoutes } from "./routes/account.js";
+import { connectionRoutes } from "./routes/connections.js";
+import { applicationRoutes } from "./routes/applications.js";
+import { reportRoutes } from "./routes/reports.js";
+import { cardManagementRoutes } from "./routes/card-management.js";
+import { chatRoutes } from "./routes/chat.js";
 
 export interface AppDependencies {
   config: AppConfig;
@@ -32,6 +39,8 @@ export function buildApp(overrides?: Partial<AppDependencies>) {
         matchingUrl: "http://localhost:4000",
         matchingTimeoutMs: 1000,
         matchingApiKey: "test-matching-api-key",
+        cvStoragePath: "./.data/cvs",
+        cvUploadsEnabled: false,
       };
     }
   }
@@ -44,6 +53,13 @@ export function buildApp(overrides?: Partial<AppDependencies>) {
 
   registerRequestId(app);
   registerErrorHandler(app);
+  app.addHook("onSend", async (_request, reply, payload) => {
+    reply.header("Cache-Control", "no-store");
+    return payload;
+  });
+  app.register(multipart, {
+    limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 1, parts: 2 },
+  });
   app.register(async (instance) => healthRoutes(instance, {
     prisma,
     matchingUrl: config.matchingUrl,
@@ -54,6 +70,12 @@ export function buildApp(overrides?: Partial<AppDependencies>) {
   app.register(async (instance) => candidateRoutes(instance, { config, prisma }));
   app.register(async (instance) => recruiterRoutes(instance, { config, prisma }));
   app.register(async (instance) => matchRoutes(instance, { config, prisma }));
+  app.register(async (instance) => accountRoutes(instance, { config, prisma }));
+  app.register(async (instance) => connectionRoutes(instance, { config, prisma }));
+  app.register(async (instance) => cardManagementRoutes(instance, { config, prisma }));
+  app.register(async (instance) => applicationRoutes(instance, { config, prisma }));
+  app.register(async (instance) => reportRoutes(instance, { config, prisma }));
+  app.register(async (instance) => chatRoutes(instance, { config, prisma }));
 
   return app;
 }

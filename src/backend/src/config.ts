@@ -9,6 +9,8 @@ export interface AppConfig {
   matchingUrl: string;
   matchingTimeoutMs: number;
   matchingApiKey: string;
+  cvStoragePath: string;
+  cvUploadsEnabled: boolean;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -40,5 +42,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     matchingUrl: env.MATCHING_SERVICE_URL ?? "http://localhost:4000",
     matchingTimeoutMs,
     matchingApiKey: env.MATCHING_SERVICE_API_KEY,
+    cvStoragePath: env.CV_STORAGE_PATH ?? "./.data/cvs",
+    cvUploadsEnabled: env.CV_UPLOADS_ENABLED === "true",
   };
 }

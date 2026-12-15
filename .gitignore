@@ -25,6 +25,7 @@ __pycache__/
 *.db
 *.sqlite
 *.sqlite3
+.data/
 
 # Logs, temporary files and local tooling
 *.log
