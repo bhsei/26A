@@ -413,8 +413,6 @@ export function generateSeed(options: SeedOptions): SeedData {
       candidateId: candidateIds[candidateIndex]!,
       cardId: card.id,
       action,
-      decision: null,
-      decidedAt: null,
       createdAt: between(card.publishedAt as Date, ago(10 * 60 * 1000)),
     });
   };
@@ -494,8 +492,7 @@ export function generateSeed(options: SeedOptions): SeedData {
 
   // Recruiter decisions and matches -----------------------------------------
   // Only likes on Job Cards reach the interested-candidates list
-  // (REQ-FUNC-012). Each decision is stored twice while the backend moves to
-  // recruiter_decisions: on the swipe (old) and in recruiter_decisions (new).
+  // (REQ-FUNC-012). Each recruiter decision is stored independently.
 
   const recruitersOf = new Map(companies.map((company, c) => [company.id!, companyRecruiters[c]!]));
   const demoRecruiterId = companyRecruiters[0]![0]!;
@@ -522,10 +519,8 @@ export function generateSeed(options: SeedOptions): SeedData {
       decision = random.weighted<$Enums.RecruiterDecision>({ PENDING: 55, ACCEPTED: 20, DECLINED: 25 });
       recruiterId = random.pick(recruitersOf.get(card.companyId)!);
     }
-    swipe.decision = decision;
     if (decision === "PENDING") continue;
     const decidedAt = new Date(Math.min(created.getTime() + random.int(1, 48) * HOUR, now.getTime()));
-    swipe.decidedAt = decidedAt;
     recruiterDecisions.push({ swipeId: swipe.id, recruiterId, decision, decidedAt });
     if (decision === "ACCEPTED") {
       matches.push({ id: random.uuid(), candidateId: swipe.candidateId, recruiterId, cardId: card.id, createdAt: decidedAt });

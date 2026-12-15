@@ -4,6 +4,7 @@ import type { AppConfig } from "../config.js";
 import { bearerToken, signUserToken, verifyUserToken, type AuthUser } from "../auth.js";
 import { hashPassword, verifyPassword } from "../password.js";
 import { ApiError } from "../errors.js";
+import { requestBody } from "./request-body.js";
 
 interface AuthRouteOptions extends FastifyPluginOptions {
   config: AppConfig;
@@ -54,7 +55,7 @@ export async function authRoutes(app: FastifyInstance, options: AuthRouteOptions
   const { config, prisma } = options;
 
   app.post("/auth/register", async (request, reply) => {
-    const body = request.body as {
+    const body = requestBody<{
       email?: string;
       password?: string;
       role?: string;
@@ -63,7 +64,7 @@ export async function authRoutes(app: FastifyInstance, options: AuthRouteOptions
       privacyAccepted?: boolean;
       companyName?: string;
       companySector?: string;
-    };
+    }>(request);
     const email = body.email?.trim().toLowerCase();
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
         !body.password || body.password.length < 8) {
@@ -79,8 +80,10 @@ export async function authRoutes(app: FastifyInstance, options: AuthRouteOptions
     if (body.ageConfirmed !== true || body.privacyAccepted !== true) {
       throw new ApiError(422, "VALIDATION_ERROR", "Please confirm the age requirement and accept the privacy notice");
     }
-    if (normalizedRole === "RECRUITER" && (!body.companyName?.trim() || !body.companySector?.trim())) {
-      throw new ApiError(422, "VALIDATION_ERROR", "Recruiters require a company name and sector");
+    const companyName = body.companyName?.trim();
+    const companySector = body.companySector?.trim();
+    if (normalizedRole === "RECRUITER" && Boolean(companyName) !== Boolean(companySector)) {
+      throw new ApiError(422, "VALIDATION_ERROR", "Provide both companyName and companySector, or neither");
     }
 
     const passwordHash = await hashPassword(body.password);
@@ -89,9 +92,9 @@ export async function authRoutes(app: FastifyInstance, options: AuthRouteOptions
     try {
       user = await prisma.$transaction(async (tx) => {
         let companyId: string | undefined;
-        if (normalizedRole === "RECRUITER") {
+        if (normalizedRole === "RECRUITER" && companyName && companySector) {
           const company = await tx.company.create({
-            data: { name: body.companyName!.trim(), sector: body.companySector!.trim() },
+            data: { name: companyName, sector: companySector },
           });
           companyId = company.id;
         }

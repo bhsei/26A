@@ -136,9 +136,9 @@ describe.each([
     const status = new Map(data.cards.map((card) => [card.id, card.status]));
     for (const swipe of data.swipes) {
       const isJobLike = swipe.action === "LIKE" && kind.get(swipe.cardId) === "JOB";
-      expect(swipe.decision != null).toBe(isJobLike);
-      // Only a decided like has a decision time.
-      expect(swipe.decidedAt != null).toBe(swipe.decision === "ACCEPTED" || swipe.decision === "DECLINED");
+      if (!isJobLike) {
+        expect(data.recruiterDecisions.some((decision) => decision.swipeId === swipe.id)).toBe(false);
+      }
       expect(status.get(swipe.cardId)).not.toBe("DRAFT");
     }
   });
@@ -162,13 +162,14 @@ describe.each([
   const userById = new Map(data.users.map((u) => [u.id, u]));
   const cardById = new Map(data.cards.map((c) => [c.id, c]));
 
-  it("stores each decision on the swipe and in recruiter_decisions, never PENDING there (REQ-FUNC-017)", () => {
-    const decided = data.swipes.filter((s) => s.decision === "ACCEPTED" || s.decision === "DECLINED");
-    expect(data.recruiterDecisions).toHaveLength(decided.length);
+  it("stores each non-pending decision only in recruiter_decisions (REQ-FUNC-017)", () => {
+    const decided = new Set(data.recruiterDecisions.map((decision) => decision.swipeId));
+    expect(decided.size).toBe(data.recruiterDecisions.length);
     for (const d of data.recruiterDecisions) {
       const swipe = swipeById.get(d.swipeId)!;
       expect(d.decision).not.toBe("PENDING");
-      expect(d.decision).toBe(swipe.decision);
+      expect(swipe.action).toBe("LIKE");
+      expect(cardById.get(swipe.cardId)!.kind).toBe("JOB");
       // The deciding recruiter works for the card's company.
       expect(userById.get(d.recruiterId)!.companyId).toBe(cardById.get(swipe.cardId)!.companyId);
     }
@@ -194,7 +195,15 @@ describe.each([
     expect(data.matches.some((m) => m.candidateId === data.demo.candidateId)).toBe(true);
     expect(data.matches.some((m) => m.candidateId && m.recruiterId === data.demo.recruiterId)).toBe(true);
     const demoCompany = userById.get(data.demo.recruiterId)!.companyId;
-    expect(data.swipes.some((s) => s.decision === "PENDING" && cardById.get(s.cardId)!.companyId === demoCompany)).toBe(true);
+    const demoRecruiterDecisions = new Set(data.recruiterDecisions
+      .filter((decision) => decision.recruiterId === data.demo.recruiterId)
+      .map((decision) => decision.swipeId));
+    expect(data.swipes.some((swipe) =>
+      swipe.action === "LIKE" &&
+      cardById.get(swipe.cardId)!.kind === "JOB" &&
+      cardById.get(swipe.cardId)!.companyId === demoCompany &&
+      !demoRecruiterDecisions.has(swipe.id!),
+    )).toBe(true);
   });
 
   it("sends chat messages only from a match's parties, after the match (REQ-FUNC-020)", () => {

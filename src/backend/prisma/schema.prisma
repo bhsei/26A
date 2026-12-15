@@ -127,6 +127,8 @@ model User {
   // When the user last opened their matches list. Matches created later are new
   // and show an indicator (REQ-FUNC-018); null means the list was never opened.
   matchesSeenAt        DateTime? @map("matches_seen_at") @db.Timestamptz(3)
+  // Recruiter notification checkpoint for newly received Job Card likes.
+  interestsSeenAt      DateTime? @map("interests_seen_at") @db.Timestamptz(3)
   // Last successful sign-in (registration or login). Accounts with no sign-in
   // for 12 months are deleted (REQ-COMP-001, SRS v1.1).
   lastSignInAt         DateTime @default(now()) @map("last_sign_in_at") @db.Timestamptz(3)
@@ -306,16 +308,11 @@ model Card {
 // (REQ-FUNC-012). The backend sets the decision from the card kind; the CHECK
 // constraint only guarantees that non-like actions never carry one.
 //
-// decision and decidedAt hold one decision for the whole company. They are
-// replaced by SwipeDecision and will be dropped once the recruiter routes use
-// it (docs/design/database.md, open issue 11).
 model Swipe {
   id          String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   candidateId String             @map("candidate_id") @db.Uuid
   cardId      String             @map("card_id") @db.Uuid
   action      SwipeAction
-  decision    RecruiterDecision?
-  decidedAt   DateTime?          @map("decided_at") @db.Timestamptz(3)
   idempotencyKey String?         @map("idempotency_key") @db.VarChar(36)
   createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
 
@@ -326,7 +323,7 @@ model Swipe {
   @@unique([candidateId, cardId])
   @@unique([candidateId, idempotencyKey])
   // Interested-candidates list per card (REQ-FUNC-016).
-  @@index([cardId, action, decision])
+  @@index([cardId, action])
   @@map("swipes")
 }
 

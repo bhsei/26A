@@ -3,6 +3,7 @@ import type { PrismaClient } from "../../node_modules/.generated/prisma/client.j
 import type { AppConfig } from "../config.js";
 import { currentUser } from "./auth.js";
 import { ApiError } from "../errors.js";
+import { requestBody } from "./request-body.js";
 
 interface RecruiterRouteOptions extends FastifyPluginOptions {
   config: AppConfig;
@@ -60,7 +61,7 @@ export async function recruiterRoutes(app: FastifyInstance, options: RecruiterRo
 
   app.post("/recruiter/cards", async (request, reply) => {
     const user = await ensureRecruiter(request, config, prisma);
-    const body = request.body as {
+    const body = requestBody<{
       kind?: string;
       companyName?: string;
       sector?: string;
@@ -71,11 +72,20 @@ export async function recruiterRoutes(app: FastifyInstance, options: RecruiterRo
       tags?: string[];
       salaryRange?: string | null;
       perks?: string | null;
-    };
-    if (!body.title?.trim() || !body.description?.trim()) {
+      status?: string;
+    }>(request);
+    if (!body.title?.trim() || !body.description?.trim() ||
+        body.title.trim().length > 120 || body.description.trim().length > 2000) {
       throw new ApiError(422, "VALIDATION_ERROR", "title and description are required");
     }
-    const kind = body.kind === "COMPANY" ? "COMPANY" : "JOB";
+    if (body.kind !== undefined && body.kind !== "COMPANY" && body.kind !== "JOB") {
+      throw new ApiError(422, "VALIDATION_ERROR", "kind must be COMPANY or JOB");
+    }
+    if (!Array.isArray(body.tags) || body.tags.length === 0 ||
+        body.tags.some((tag) => typeof tag !== "string" || !tag.trim() || tag.trim().length > 60)) {
+      throw new ApiError(422, "VALIDATION_ERROR", "At least one valid tag is required");
+    }
+    const kind = body.kind ?? "JOB";
     if (kind === "JOB" && (!body.location?.trim() || !body.contractType?.trim())) {
       throw new ApiError(422, "VALIDATION_ERROR", "Job cards require location and contractType");
     }
@@ -97,6 +107,19 @@ export async function recruiterRoutes(app: FastifyInstance, options: RecruiterRo
     if (kind === "JOB" && !contractType) {
       throw new ApiError(422, "VALIDATION_ERROR", "contractType is not supported");
     }
+    if (body.status !== undefined && body.status !== "DRAFT" && body.status !== "PUBLISHED") {
+      throw new ApiError(422, "VALIDATION_ERROR", "status must be DRAFT or PUBLISHED");
+    }
+    const status: "DRAFT" | "PUBLISHED" = body.status === "DRAFT" ? "DRAFT" : "PUBLISHED";
+    let salaryMin: number | null = null;
+    let salaryMax: number | null = null;
+    if (body.salaryRange?.trim()) {
+      const salaryMatch = /^(\d{1,9})-(\d{1,9})$/.exec(body.salaryRange.trim());
+      if (!salaryMatch) throw new ApiError(422, "VALIDATION_ERROR", "salaryRange must use the format min-max");
+      salaryMin = Number(salaryMatch[1]);
+      salaryMax = Number(salaryMatch[2]);
+      if (salaryMin > salaryMax) throw new ApiError(422, "VALIDATION_ERROR", "salaryRange minimum cannot exceed maximum");
+    }
     if (body.companyName?.trim() && body.companyName.trim() !== user.company!.name) {
       throw new ApiError(403, "FORBIDDEN", "The submitted company is not authorized");
     }
@@ -110,12 +133,14 @@ export async function recruiterRoutes(app: FastifyInstance, options: RecruiterRo
           companyId: user.companyId!,
           createdById: user.id,
           kind,
-          status: "PUBLISHED",
+          status,
           title: body.title!.trim(),
           description: body.description!.trim(),
           location: body.location?.trim() || null,
           contractType: contractType as never,
-          publishedAt: new Date(),
+          salaryMin,
+          salaryMax,
+          publishedAt: status === "DRAFT" ? null : new Date(),
           perks: body.perks ? body.perks.split(",").map((item) => item.trim()).filter(Boolean) : [],
         },
         include: { company: true, tags: { include: { tag: true } } },
@@ -148,8 +173,8 @@ export async function recruiterRoutes(app: FastifyInstance, options: RecruiterRo
       where: {
         cardId: { in: cards.map((card) => card.id) },
         action: "LIKE",
-        decision: "PENDING",
         card: { kind: "JOB", status: { not: "DELETED" } },
+        decisions: { none: { recruiterId: user.id } },
       },
       include: {
         card: true,
@@ -163,7 +188,7 @@ export async function recruiterRoutes(app: FastifyInstance, options: RecruiterRo
         cardId: swipe.cardId,
         cardTitle: swipe.card.title,
         candidateId: swipe.candidateId,
-        candidateDisplayName: swipe.candidate.displayName ?? swipe.candidate.email,
+        candidateDisplayName: swipe.candidate.displayName ?? "Candidate",
         candidateSkills: swipe.candidate.candidateProfile?.tags
           .filter((item) => item.tag.type === "SKILL")
           .map((item) => item.tag.slug) ?? [],
@@ -176,7 +201,7 @@ export async function recruiterRoutes(app: FastifyInstance, options: RecruiterRo
   app.post("/recruiter/interested/:swipeId/decision", async (request) => {
     const user = await ensureRecruiter(request, config, prisma);
     const { swipeId } = request.params as { swipeId: string };
-    const body = request.body as { decision?: string };
+    const body = requestBody<{ decision?: string }>(request);
     if (body.decision !== "ACCEPT" && body.decision !== "DECLINE") {
       throw new ApiError(422, "VALIDATION_ERROR", "decision must be ACCEPT or DECLINE");
     }
@@ -191,38 +216,50 @@ export async function recruiterRoutes(app: FastifyInstance, options: RecruiterRo
       throw new ApiError(404, "NOT_FOUND", "The interested candidate could not be found");
     }
 
-    if (body.decision === "ACCEPT") {
-      const match = await prisma.$transaction(async (tx) => {
-        await tx.swipe.update({
-          where: { id: swipe.id },
-          data: { decision: "ACCEPTED", decidedAt: new Date() },
-        });
-        return tx.match.create({
-          data: {
-            candidateId: swipe.candidateId,
-            recruiterId: user.id,
-            cardId: swipe.cardId,
-          },
-        });
+    const decision = body.decision === "ACCEPT" ? "ACCEPTED" : "DECLINED";
+    const outcome = await prisma.$transaction(async (tx) => {
+      const savedDecision = await tx.swipeDecision.upsert({
+        where: { swipeId_recruiterId: { swipeId: swipe.id, recruiterId: user.id } },
+        create: { swipeId: swipe.id, recruiterId: user.id, decision },
+        update: {},
       });
+      if (savedDecision.decision !== decision) {
+        throw new ApiError(409, "CONFLICT", "This recruiter has already made a different decision");
+      }
+
+      const match = decision === "ACCEPTED"
+        ? await tx.match.upsert({
+            where: {
+              candidateId_recruiterId_cardId: {
+                candidateId: swipe.candidateId,
+                recruiterId: user.id,
+                cardId: swipe.cardId,
+              },
+            },
+            create: {
+              candidateId: swipe.candidateId,
+              recruiterId: user.id,
+              cardId: swipe.cardId,
+            },
+            update: {},
+          })
+        : null;
+      return match;
+    });
+    if (outcome) {
       return {
         swipeId: swipe.id,
         decision: "ACCEPT",
         match: {
-          id: match.id,
-          cardId: match.cardId,
-          candidateId: match.candidateId,
-          recruiterId: match.recruiterId,
+          id: outcome.id,
+          cardId: outcome.cardId,
+          candidateId: outcome.candidateId,
+          recruiterId: outcome.recruiterId,
           status: "MATCHED",
-          createdAt: match.createdAt.toISOString(),
+          createdAt: outcome.createdAt.toISOString(),
         },
       };
-    } else {
-      await prisma.swipe.update({
-        where: { id: swipe.id },
-        data: { decision: "DECLINED", decidedAt: new Date() },
-      });
-      return { swipeId: swipe.id, decision: "DECLINE", match: null };
     }
+    return { swipeId: swipe.id, decision: "DECLINE", match: null };
   });
 }
