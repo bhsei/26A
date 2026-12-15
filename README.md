@@ -10,29 +10,26 @@ Repository: `bhsei/26A`
 
 ## What works
 
-The repository currently contains:
+The repository contains implementation and local configuration for the V2
+backend stack: Fastify API, PostgreSQL/Prisma, the Python matching service,
+Neo4j graph projection and Docker Compose orchestration. Backend routes cover authentication, candidate
+feed and swipes, recruiter companies/cards/decisions, matches, chat,
+applications/CV, reports, account export and deletion. The API has focused
+automated tests; see [backend validation](src/backend/README.md).
 
-- the Software Requirements Specification v0.1;
-- the initialization baseline and the current architecture direction;
-- the required project directories and documentation placeholders;
-- the document-review Issue template;
-- repository rules for local secrets and generated files.
-
-The initialization work is being delivered as small, reviewable commits. The
-runtime services and mobile shell are not available yet.
+The services have not yet been verified as a complete live Docker-to-Android
+demonstration. Route presence and unit tests are not proof that the V2 mobile
+flow or fresh-machine setup passes.
 
 ## What is deliberately unfinished
 
-The following items are intentionally not implemented at this stage:
-
-- backend API, authentication and application routes;
-- selected matching algorithm and matching-service implementation;
-- Neo4j graph synchronization pipeline;
-- synthetic seed generator;
-- Expo mobile application;
-- OpenAPI contract and final architecture alignment;
-- automated tests, coverage checks and GitHub Actions;
-- remote deployment.
+- The mobile client is native Android/Kotlin; end-to-end integration of the
+  newly added V2 backend routes has not been demonstrated.
+- A complete local run still requires Node.js `>=22.12 <23` and Docker Desktop.
+- SRS Appendix B issues 9 (export scope) and 10 (production file-upload
+  security/storage) remain open. Local CV storage is only for synthetic demo
+  files and is not a production decision.
+- This repository is not production-ready and has no remote deployment.
 
 The proof of concept is local-only. Do not treat this repository as a
 production service or as a place to store real candidate, recruiter or company
@@ -64,70 +61,61 @@ dashboards and multi-language UI are not part of this initialization.
 
 | Component | Planned technology | Responsibility |
 |---|---|---|
-| Mobile app | React Native, Expo and TypeScript | Android-first candidate and recruiter UI |
+| Mobile app | Kotlin and Jetpack Compose | Native Android client |
 | Backend API | Node.js, Fastify, TypeScript and Prisma | REST/JSON API, authentication, authorization and schema migrations |
 | Relational database | PostgreSQL 16 | Accounts, companies, cards and application source data |
-| Matching service | Python, FastAPI, Pydantic and the selected ranking libraries | Ranking algorithm and graph-data preparation |
-| Graph database | Neo4j Community | Candidate, company and job relationships used by matching |
+| Matching service | Python, FastAPI and the selected ranking libraries | Ranking API and graph projection synchronization |
+| Graph database | Neo4j Community 5.26 | Derived graph projection used by matching; PostgreSQL remains canonical |
 | Local orchestration | Docker Compose | Local database and service startup |
 
 The backend is the single owner of the PostgreSQL schema and migrations. The
 backend writes application data to PostgreSQL and calls the matching service.
-The matching service transforms approved user interactions into graph data in
-Neo4j and serves the selected ranking algorithm. Alba and Levis define the
-pipeline's canonical mapping, harmonization and deduplication rules; the
-matching service executes that pipeline. Neo4j is not a second source of truth
-for account data.
+The matching service reads through the read-only PostgreSQL role and projects
+only approved, minimized data into Neo4j. PostgreSQL remains the canonical
+source of truth; graph synchronization must not write application records back
+to PostgreSQL.
 
 ## Prerequisites
 
-The complete quick start will require:
+The local V2 stack requires:
 
 1. Git.
 2. Docker Desktop with Docker Compose.
-3. Node.js LTS and npm for backend and mobile development.
-4. Python 3.12 and `uv` for matching-service development.
-5. An Android 10+ emulator or device for the mobile POC.
-6. Neo4j Community for the local matching-service environment.
+3. Node.js `>=22.12 <23` and npm to run the synthetic seed script and backend tooling.
+4. Python 3.12 and pip for matching-service development (dependencies are
+   listed in `src/matching-service/requirements.txt`).
+5. An Android 10+ emulator or device for mobile testing.
+6. Neo4j Community is started by Compose for graph synchronization.
 
-The prerequisites are documented here ahead of the service scaffolds. The
-commands below become executable as the corresponding initialization commits
-land.
+The manual V2 test guide documents the complete local setup and test sequence.
 
 ## Quick start
 
-### Current repository state
-
-At the current initialization stage, there is no runnable service yet. Clone the
-repository and inspect the baseline:
+### Local V2 services
 
 ```powershell
-git clone https://github.com/bhsei/26A.git
-cd 26A
-git status
+Copy-Item .env.example .env
+# Edit .env and replace each placeholder with a random local-only value.
+docker compose up --build -d
+docker compose ps
+Invoke-RestMethod http://localhost:3000/health
+Invoke-RestMethod http://localhost:3000/ready
 ```
 
-Read the [project backlog](plans/BACKLOG.md) before adding service code.
+Compose starts PostgreSQL, Neo4j, the matching service, graph-sync and the
+backend. The backend container applies committed Prisma migrations at startup.
+Load synthetic data from a separate PowerShell window using Node.js 22:
 
-### Target local POC workflow
+```powershell
+Push-Location src/backend
+npm ci
+npm run db:seed
+Pop-Location
+```
 
-Once the service commits are complete, the intended workflow is:
-
-1. Copy `.env.example` to `.env` and fill only local, non-committed values.
-2. Start the database and services:
-
-   ```powershell
-   docker compose up
-   ```
-
-3. Apply the committed database migration.
-4. Load synthetic seed data.
-5. Start the Expo app and connect it to the local backend.
-6. Open the health endpoints and verify that the demo candidate receives a
-   non-empty feed.
-
-The exact migration, seed and Expo commands will be added to the component
-READMEs when those components exist.
+See the [V2 manual test guide](tests/manual/MANUAL_V2_TEST.md) before trying
+the new account, recruiter, card, matching and application flows. Do not use
+real candidate data or CVs.
 
 ## Environment and data policy
 
@@ -138,55 +126,58 @@ READMEs when those components exist.
   personal data.
 - Ranking must not use gender, age, ethnicity, nationality, religion,
   disability, marital status or photos.
-- The current legal assumption is GDPR. The team must confirm the final
-  jurisdiction and retention policy before privacy behavior is implemented.
+- The SRS currently identifies GDPR as the governing framework. The scope of
+  personal-data export and production file-upload security remain open in
+  Appendix B (issues 9 and 10).
 
 ## Common commands
 
-The following commands are the planned development checks. They become
-available as each component is initialized:
-
 ```powershell
 # Local services
-docker compose up
+docker compose up --build -d
 docker compose down
 
 # Backend
+Push-Location src/backend
 npm ci
+npm run db:generate
+npm run db:validate
+npm run typecheck
 npm test
-npm run lint
-npm run format:check
+npm run build
+Pop-Location
 
 # Matching service
-uv sync --locked
-uv run pytest --cov=app --cov-fail-under=60
-uv run ruff check .
-uv run black --check .
+Push-Location src/matching-service
+python -m pip install -r requirements.txt
+python -m pytest -q
+Pop-Location
 
 # Mobile
-npm ci
-npx expo start
+Push-Location src/mobile/AdoptAJob
+.\gradlew.bat testDebugUnitTest
+Pop-Location
 ```
 
 Run commands from the relevant component directory unless a README says
 otherwise. Do not run a destructive seed command against data that must be
 kept.
 
-## Planned service endpoints
+## Service endpoints
 
 | Service | Endpoint | Purpose | Status |
 |---|---|---|---|
-| Backend | `GET /health` | Service and database health | Planned |
-| Backend | `GET /ready` | Local readiness diagnostics | Planned |
-| Backend | REST/JSON routes | Authentication, cards, feed and swipes | Planned |
-| Matching service | `GET /health` | Service health | Planned |
-| Matching service | Internal ranking route | Candidate ID in; ordered card IDs and scores out | Planned |
+| Backend | `GET /health` | Backend liveness | Implemented |
+| Backend | `GET /ready` | PostgreSQL and matching-service readiness | Implemented |
+| Backend | REST/JSON routes | Auth, profiles, feed, swipes, companies, cards, decisions, matches, chat, applications, reports, export and deletion | Implemented; see OpenAPI |
+| Matching service | `GET /health` | Service health | Implemented |
+| Matching service | `POST /internal/matching/rank` | Candidate ID in; ordered card IDs and scores out | Implemented |
 
-The backend and matching service will propagate a request ID and log timestamp,
+The backend and matching service propagate a request ID and log timestamp,
 endpoint, status and duration without passwords, tokens, message contents or
 CV files. The matching service will use PostgreSQL data received through the
 backend pipeline and maintain the graph representation required by the selected
-algorithm. API errors will use the shape
+algorithm. API errors use the shape
 `{ "code": "string", "message": "string" }`.
 
 ## Planned iterations
@@ -212,7 +203,7 @@ docs/testing/                     Test plan, cases and traceability
 docs/release/                     Release and final-delivery material
 src/backend/                      Node.js REST API and database owner
 src/matching-service/              Python ranking service
-src/mobile/                        React Native and Expo application
+src/mobile/                        Native Android/Kotlin client
 tests/                            Cross-component, load and manual test assets
 assets/                            Synthetic project media and diagrams
 worklogs/                          Team and individual activity records
@@ -220,8 +211,7 @@ weekly-reports/                    Weekly progress presentations
 .github/ISSUE_TEMPLATE/            Document-review workflow
 ```
 
-Each component has its own README with setup, run and test instructions once
-its implementation commit is complete.
+Each component has its own README with setup, run and test instructions.
 
 ## Team ownership
 
@@ -229,7 +219,7 @@ its implementation commit is complete.
 |---|---|
 | Alba (Qiu) | PostgreSQL schema, Prisma migrations and relational data quality |
 | Nils | Matching research, algorithm implementation, evaluation and matching service |
-| Peter (Shek) | Mobile design, React Native/Expo frontend implementation and Android validation |
+| Peter (Shek) | Mobile design, Kotlin/Jetpack Compose implementation and Android validation |
 | Jean-Baptiste | Backend API, PostgreSQL integration, matching-service integration and architecture |
 | Levis | Neo4j graph database and the harmonization pipeline with Alba |
 
@@ -252,20 +242,21 @@ pipeline consistency checks before Neo4j ranking is integrated.
 - [Mobile README](src/mobile/README.md)
 - [Document-review Issue template](.github/ISSUE_TEMPLATE/document-review.md)
 
-## Initialization definition of done
+## V2 demonstration definition of done
 
-Initialization is complete when a fresh clone can start the local database,
-backend and matching service with one documented command in under 15 minutes;
-the seed creates at least 10 companies, 50 job cards and 10 candidates; a demo
-candidate receives a non-empty feed; CI is green; coverage gates are enforced;
-and all required documentation and traceability artifacts are present.
+The V2 demonstration is complete only after a fresh setup starts the Compose
+stack, migrations and synthetic seed successfully, backend and matching
+health/readiness checks pass, and the scenarios in
+[`MANUAL_V2_TEST.md`](tests/manual/MANUAL_V2_TEST.md) pass against the Android
+client where supported. Record the tested commit SHA and environment in the
+test report.
 
 ## Licence and open decisions
 
 MIT is the proposed open-source licence and will be added only after team
-approval. The remaining confirmations are the final GDPR retention policy,
-JWT/session semantics, the selected matching algorithm, and the exact
-PostgreSQL-to-Neo4j synchronization cadence and failure policy.
+approval. The remaining SRS decisions include personal-data export scope and
+production CV/card-image upload security. See the [project backlog](plans/BACKLOG.md)
+and [project changelog](plans/CHANGELOG.md) for verified progress and open work.
 
 See the [project backlog](plans/BACKLOG.md) and
 [project changelog](plans/CHANGELOG.md) for the current work sequence,

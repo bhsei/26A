@@ -1,12 +1,12 @@
 # AdoptAJob Frontend-to-Backend API Contract
 
-**Document status:** Authoritative target contract for backend implementation  
+**Document status:** Backend V2 API contract; reconcile with the release SHA before approval
 **Repository:** `bhsei/26A`  
-**API version:** `v1`  
-**Consumers:** Native Android client (`src/mobile/AdoptAJob`), Fastify API gateway (`src/backend`), Express matching service (`src/matching-service`)  
+**API version:** `v2`
+**Consumers:** Native Android client (`src/mobile/AdoptAJob`), Fastify API gateway (`src/backend`), Python/FastAPI matching service (`src/matching-service` on `dev`)
 **Owners:** Jean-Baptiste (gateway/API), Alba (PostgreSQL/Prisma), Nils (matching service), Levis (Neo4j graph pipeline), Peter (Android client)
 
-> **Implementation note:** This contract is the authoritative *target* interface. At the reviewed repository revision, the Android client implements the singular route family and DTO shapes below, while several Fastify routes remain `501 Not Implemented` or absent. Backend implementation must use this contract as the integration specification; it must not silently retain the divergent OpenAPI v0.1.0 paths or DTOs. [file:2]
+> **Implementation status (2026-12-16, `dev`):** The backend implements the V2 routes in section 11.2. The Android app's current contract-status document covers only the earlier V0 flow; these new routes are not evidence of mobile-screen integration. The API contract and OpenAPI definition must be checked against the selected release SHA before describing the full V2 application as demonstrated.
 
 ## 1. Base Configuration
 
@@ -17,7 +17,7 @@
 | Android emulator to local gateway | `http://10.0.2.2:3000` | `10.0.2.2` is the Android emulator alias for the host machine. |
 | Physical Android device on LAN | `http://<HOST_IP>:3000` | Replace `<HOST_IP>` with the development workstation LAN IPv4 address. |
 | Local gateway direct | `http://localhost:3000` | Use for curl, integration tests, and backend development. |
-| Production | `https://api.<DOMAIN>/v1` | HTTPS is mandatory; TLS 1.2 or newer is required. |
+| Production | `https://api.<DOMAIN>` | HTTPS is mandatory; TLS 1.2 or newer is required. No `/v1` path prefix is implemented by the current API. |
 
 The Android client resolves `API_BASE_URL` from a Gradle property, then an environment variable, then its emulator default. The gateway listens on port `3000` by default. [file:2]
 
@@ -25,7 +25,7 @@ The Android client resolves `API_BASE_URL` from a Gradle property, then an envir
 
 | Header | Required | Value / rule |
 |---|---|---|
-| `Content-Type` | Required for requests with a body | `application/json` |
+| `Content-Type` | Required for requests with a body | `application/json`; `multipart/form-data` only for an application with a CV |
 | `Accept` | Recommended | `application/json` |
 | `Authorization` | Required for protected routes | `Bearer <jwt_token>` |
 | `X-Request-Id` | Optional from client; always returned | Client UUID or server-generated UUID; maximum 128 characters. |
@@ -103,6 +103,7 @@ Every non-2xx response from the public gateway uses this exact envelope:
 | 404 | `NOT_FOUND` | Route, card, profile, swipe, or match does not exist or is not visible to caller. |
 | 409 | `CONFLICT` | Duplicate email, duplicate idempotency key with a different request body, or conflicting state transition. |
 | 422 | `VALIDATION_ERROR` | Semantically invalid field values, such as an unsupported role, action, decision, or consent failure. |
+| 413 | `PAYLOAD_TOO_LARGE` | Uploaded CV exceeds 5 MB or another bounded request is too large. |
 | 500 | `INTERNAL_SERVER_ERROR` | Unexpected gateway, database, or downstream-service failure. |
 | 501 | `NOT_IMPLEMENTED` | Endpoint is intentionally not implemented in the current milestone. |
 | 503 | `SERVICE_UNAVAILABLE` | Matching service unavailable and no safe fallback is available. |
@@ -123,7 +124,7 @@ Examples:
 }
 ```
 
-The gateway must normalize all errors to this shape, including Fastify validation failures and downstream matching-service failures. The current implementation returns Fastify’s default 404 body for unmatched URLs, which does not conform and must be corrected. [file:2]
+The gateway normalizes unmatched routes, validation failures, file-size errors and unexpected failures to this shape. Personal-data responses use `Cache-Control: no-store`.
 
 ## 3. Serialization Rules
 
@@ -799,6 +800,52 @@ Returns matches visible to the authenticated participant.
 - A recruiter sees only matches in which they are the accepting recruiter.
 - Do not return counterparty email addresses or other contact details unless a separately approved contact-disclosure feature is implemented.
 - Match status is participant-scoped and must not reveal another participant’s decision history.
+
+### 11.2 V2 account, company, card and connection routes
+
+All endpoints below are implemented by the Fastify backend on `dev`. They
+require a bearer token unless explicitly stated otherwise, and return the
+standard `{ "code": "...", "message": "..." }` error envelope.
+
+| Method and path | Access | Request | Result and rules |
+|---|---|---|---|
+| `DELETE /account` | Any signed-in user | None | `204`; erases the account's profile, swipes, flags, match messages, applications and CVs. The other party retains a closed match placeholder labelled `Account deleted`. If the deleted recruiter was the company's last recruiter, its published cards become unpublished. |
+| `GET /account/export` | Any signed-in user | None | `200` JSON attachment with that user's account, profile/tags, swipes/flags, matches, messages they authored and candidate-owned applications. It excludes other-party messages, CV bytes, and reports until SRS Appendix B issue 9 is resolved. |
+| `POST /recruiter/company` | Unassigned recruiter | `{ "name": "...", "sector": "..." }` | `201`; creates a company and attaches the recruiter. |
+| `POST /recruiter/company/invitations` | Recruiter with a company | None | `201`; returns a random, single-use 32-character invitation code once. |
+| `POST /recruiter/company/join` | Unassigned recruiter | `{ "invitationCode": "..." }` | `200`; atomically claims the unused code and attaches the recruiter to its company. Invalid or used codes return `404`. |
+| `PATCH /recruiter/cards/{cardId}` | Recruiter in the card's company | Editable card fields: `title`, `description`, `location`, `contractType`, `tags`, `salaryRange`, `perks` | `200`; retains existing swipes and matches. An edit is visible on the next feed request. Job cards must still have a location, contract type and at least one tag. |
+| `POST /recruiter/cards/{cardId}/publish` | Recruiter in the card's company | None | `200`; validates required fields and sets `PUBLISHED`. |
+| `POST /recruiter/cards/{cardId}/unpublish` | Recruiter in the card's company | None | `200`; sets `UNPUBLISHED`; existing matches remain visible as `Position closed`. |
+| `DELETE /recruiter/cards/{cardId}` | Recruiter in the card's company | None | `204`; soft-deletes the card, removes it from feeds and interested lists, and preserves existing matches as `Position closed`. |
+| `GET /recruiter/notifications` | Recruiter with a company | None | `200`; returns new pending Job Card likes grouped by card and advances that recruiter's `interests_seen_at` checkpoint. Decisions are independent per recruiter. |
+| `GET /matches` | Candidate or recruiter | None | `200`; returns participant-visible matches, most recent first, with `lastMessage`, `positionClosed`, `isNew` and status. It updates `matches_seen_at` when opened. |
+| `GET /matches/{matchId}/messages` | Match participant | Optional `limit` (1-100), `before` timestamp | `200`; paged chronological chat messages. |
+| `POST /matches/{matchId}/messages` | Match participant, active match | `{ "message": "..." }` | `201`; 1-1000 characters. An ended match rejects new messages with `409`. |
+| `POST /matches/{matchId}/unmatch` | Match participant | None | `204`; idempotently ends the match, closes chat and removes any CV file immediately. |
+| `POST /matches/{matchId}/application` | Candidate in active match | JSON `{ "message": "..." }`, or multipart fields `message` and optional `cv` | `201`; one application per match, message 1-2000 characters. CV must be a PDF with a PDF signature and no larger than 5 MiB. |
+| `GET /matches/{matchId}/application` | Recruiter in the match | None | `200`; application message and whether a CV is available. |
+| `GET /matches/{matchId}/application/cv` | Recruiter in the match | None | `200 application/pdf`; authenticated download; no storage key or original filename is exposed. |
+| `POST /reports` | Any signed-in user | `{ "targetType": "CARD\|USER\|MESSAGE", "targetId": "<uuid>", "reason": "..." }` | `201`; stores a report (reason 1-500 characters). A message can be reported only by a participant in its match, not its sender. |
+
+#### CV storage limitation
+
+The V2 demonstration may enable local filesystem storage through the private
+Docker volume `backend-cv-data`. Uploads are opt-in outside Compose and are not
+enabled as a production storage design. Files are stored under random names,
+are never served statically, and are downloadable only by the recruiter in the
+corresponding match. The team has explicitly accepted the absence of malware
+scanning for synthetic local-demo files only; SRS Appendix B issue 10 remains
+open for production storage and upload-security decisions. Never use real CVs
+in the demonstration.
+
+#### Recruiter decisions and notifications
+
+`recruiter_decisions` is the canonical decision store. A recruiter sees a
+candidate until that recruiter accepts or declines; another recruiter in the
+same company can still review the same like and create a separate match.
+`GET /matches` marks the current user's match list as seen, while
+`GET /recruiter/notifications` marks new likes as seen for that recruiter only.
 
 ## 12. Gateway Orchestration Map
 

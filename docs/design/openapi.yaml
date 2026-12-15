@@ -1,12 +1,12 @@
 openapi: 3.0.3
 info:
   title: AdoptAJob Backend API
-  version: 1.0.0
+  version: 2.0.0
   license:
     name: MIT
     url: https://opensource.org/license/mit
   description: |
-    Local proof-of-concept REST API for AdoptAJob. The backend owns
+    V2 local-demo REST API for AdoptAJob. The backend owns
     PostgreSQL and delegates candidate ranking to the internal matching
     service. Protected attributes and photos are never ranking inputs.
 servers:
@@ -20,7 +20,13 @@ tags:
   - name: Candidate
     description: Candidate profiles, feeds and swipes
   - name: Recruiter
-    description: Recruiter card management
+    description: Recruiter company membership, cards and candidate review
+  - name: Matches
+    description: Participant-scoped matches, chat and applications
+  - name: Account
+    description: Personal-data export and account deletion
+  - name: Safety
+    description: User-submitted reports
   - name: Internal
     description: Service-to-service endpoints
 paths:
@@ -132,6 +138,32 @@ paths:
           description: Session ended
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /account:
+    delete:
+      summary: Delete the current account and its personal data
+      tags: [Account]
+      operationId: deleteAccount
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204":
+          description: Account deleted
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /account/export:
+    get:
+      summary: Download the current user's personal-data export
+      tags: [Account]
+      operationId: exportAccountData
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: JSON export of data belonging to the authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountExport"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
   /candidate/profile:
     get:
       summary: Retrieve the current candidate profile
@@ -237,6 +269,189 @@ paths:
                 $ref: "#/components/schemas/JobCardsResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+    post:
+      summary: Create a company or job card
+      tags: [Recruiter]
+      operationId: createRecruiterCard
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/JobCardInput"
+      responses:
+        "201":
+          description: Card created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobCardResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          description: Card fields are invalid
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /recruiter/cards/{cardId}:
+    patch:
+      summary: Edit a card owned by the recruiter's company
+      tags: [Recruiter]
+      operationId: updateRecruiterCard
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CardId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/JobCardUpdate"
+      responses:
+        "200":
+          description: Card updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobCardResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      summary: Soft-delete a card
+      tags: [Recruiter]
+      operationId: deleteRecruiterCard
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CardId"
+      responses:
+        "204":
+          description: Card removed from feeds; matches are retained
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /recruiter/cards/{cardId}/publish:
+    post:
+      summary: Publish a valid card
+      tags: [Recruiter]
+      operationId: publishRecruiterCard
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CardId"
+      responses:
+        "200":
+          description: Card published
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CardStateResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /recruiter/cards/{cardId}/unpublish:
+    post:
+      summary: Hide a card from candidate feeds
+      tags: [Recruiter]
+      operationId: unpublishRecruiterCard
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CardId"
+      responses:
+        "200":
+          description: Card unpublished
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CardStateResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /recruiter/company:
+    post:
+      summary: Create a company for an unassigned recruiter
+      tags: [Recruiter]
+      operationId: createRecruiterCompany
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompanyInput"
+      responses:
+        "201":
+          description: Company created and recruiter membership assigned
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompanyResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: Recruiter already belongs to a company
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /recruiter/company/invitations:
+    post:
+      summary: Generate a single-use company invitation code
+      tags: [Recruiter]
+      operationId: createCompanyInvitation
+      security: [{ bearerAuth: [] }]
+      responses:
+        "201":
+          description: Invitation code returned once
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvitationResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /recruiter/company/join:
+    post:
+      summary: Join a company using an unused invitation code
+      tags: [Recruiter]
+      operationId: joinRecruiterCompany
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/JoinCompanyRequest"
+      responses:
+        "200":
+          description: Company joined
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompanyResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /recruiter/notifications:
+    get:
+      summary: Read new Job Card likes for this recruiter
+      tags: [Recruiter]
+      operationId: getRecruiterNotifications
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: New-interest counts and read checkpoint
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecruiterNotifications"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
   /recruiter/interested:
     get:
       summary: List interested candidates for the recruiter company
@@ -287,40 +502,205 @@ paths:
   /matches:
     get:
       summary: List matches for the current account
-      tags: [Candidate]
+      tags: [Matches]
       operationId: listMatches
       security: [{ bearerAuth: [] }]
       responses:
         "200":
-          description: Active matches
+          description: Visible matches; marks the current user's matches as seen
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/MatchesResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /matches/{matchId}/messages:
+    get:
+      summary: Read chat messages in a match
+      tags: [Matches]
+      operationId: listMatchMessages
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/MatchId"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+        - name: before
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: Chronological messages for this participant
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessagesResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
     post:
-      summary: Create a recruiter job card
-      tags: [Recruiter]
-      operationId: createRecruiterCard
+      summary: Send a message in an active match
+      tags: [Matches]
+      operationId: sendMatchMessage
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/MatchId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MessageRequest"
+      responses:
+        "201":
+          description: Message created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The match is closed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /matches/{matchId}/unmatch:
+    post:
+      summary: End a match and close its chat
+      tags: [Matches]
+      operationId: unmatch
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/MatchId"
+      responses:
+        "204":
+          description: Match ended
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /matches/{matchId}/application:
+    get:
+      summary: Read the application for a match
+      tags: [Matches]
+      operationId: getMatchApplication
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/MatchId"
+      responses:
+        "200":
+          description: Application metadata, visible to the matched recruiter
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApplicationResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      summary: Submit an application with an optional PDF CV
+      tags: [Matches]
+      operationId: createApplication
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/MatchId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApplicationRequest"
+          multipart/form-data:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message:
+                  type: string
+                  minLength: 1
+                  maxLength: 2000
+                cv:
+                  type: string
+                  format: binary
+      responses:
+        "201":
+          description: Application created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApplicationResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Match is closed or an application already exists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "413":
+          description: CV exceeds 5 MiB
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /matches/{matchId}/application/cv:
+    get:
+      summary: Download the CV for an application
+      tags: [Matches]
+      operationId: downloadApplicationCv
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/MatchId"
+      responses:
+        "200":
+          description: PDF available only to the recruiter in the match
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /reports:
+    post:
+      summary: Report a card, user or message
+      tags: [Safety]
+      operationId: createReport
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/JobCardInput"
+              $ref: "#/components/schemas/ReportRequest"
       responses:
         "201":
-          description: Card created
+          description: Report stored for moderation
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/JobCardResponse"
-        "400":
-          $ref: "#/components/responses/BadRequest"
+                $ref: "#/components/schemas/ReportResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /internal/matching/rank:
     post:
       summary: Rank job cards for a candidate
@@ -379,6 +759,20 @@ components:
       required: false
       schema:
         type: string
+    CardId:
+      name: cardId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    MatchId:
+      name: matchId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
   responses:
     BadRequest:
       description: Invalid request
@@ -561,10 +955,10 @@ components:
           enum: [COMPANY, JOB]
         title:
           type: string
-          maxLength: 200
+          maxLength: 120
         description:
           type: string
-          maxLength: 10000
+          maxLength: 2000
         location:
           type: string
           maxLength: 120
@@ -573,8 +967,19 @@ components:
           enum: [FULL_TIME, PART_TIME, INTERNSHIP, TEMPORARY, FREELANCE]
         tags:
           type: array
+          minItems: 1
           items:
             type: string
+        salaryRange:
+          type: string
+          nullable: true
+          example: "45000-65000"
+        perks:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum: [DRAFT, PUBLISHED]
     JobCard:
       allOf:
         - $ref: "#/components/schemas/JobCardInput"
@@ -599,6 +1004,24 @@ components:
             createdAt:
               type: string
               format: date-time
+            description:
+              type: string
+            location:
+              type: string
+              nullable: true
+            contractType:
+              type: string
+              nullable: true
+            tags:
+              type: array
+              items:
+                type: string
+            salaryRange:
+              type: string
+              nullable: true
+            perks:
+              type: string
+              nullable: true
     JobCardsResponse:
       type: object
       required: [cards]
@@ -679,9 +1102,12 @@ components:
                 format: float
     InterestedSwipe:
       type: object
-      required: [id, candidateDisplayName, candidateSkills, cardId, createdAt]
+      required: [id, candidateId, candidateDisplayName, candidateSkills, cardId, cardTitle, action, createdAt]
       properties:
         id:
+          type: string
+          format: uuid
+        candidateId:
           type: string
           format: uuid
         candidateDisplayName:
@@ -693,6 +1119,11 @@ components:
         cardId:
           type: string
           format: uuid
+        cardTitle:
+          type: string
+        action:
+          type: string
+          enum: [LIKE]
         createdAt:
           type: string
           format: date-time
@@ -720,26 +1151,37 @@ components:
           enum: [ACCEPT, DECLINE]
     MatchRecord:
       type: object
-      required: [id, cardId, createdAt, status]
+      required: [id, cardId, cardTitle, companyName, createdAt, status, positionClosed, isNew, lastMessage]
       properties:
         id:
           type: string
           format: uuid
-        candidateEmail:
+        candidateDisplayName:
           type: string
           nullable: true
-        recruiterEmail:
+        recruiterDisplayName:
           type: string
           nullable: true
         cardId:
           type: string
           format: uuid
+        cardTitle:
+          type: string
+        companyName:
+          type: string
+        lastMessage:
+          type: string
+          nullable: true
+        positionClosed:
+          type: boolean
+        isNew:
+          type: boolean
         createdAt:
           type: string
           format: date-time
         status:
           type: string
-          enum: [ACTIVE]
+          enum: [MATCHED, POSITION_CLOSED, ACCOUNT_DELETED]
     MatchesResponse:
       type: object
       required: [matches]
@@ -748,3 +1190,345 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/MatchRecord"
+    JobCardUpdate:
+      type: object
+      properties:
+        title:
+          type: string
+          maxLength: 120
+        description:
+          type: string
+          maxLength: 2000
+        location:
+          type: string
+          nullable: true
+          maxLength: 120
+        contractType:
+          type: string
+          nullable: true
+          enum: [FULL_TIME, PART_TIME, INTERNSHIP, TEMPORARY, FREELANCE]
+        tags:
+          type: array
+          minItems: 1
+          items:
+            type: string
+        salaryRange:
+          type: string
+          nullable: true
+        perks:
+          anyOf:
+            - type: string
+            - type: array
+              items:
+                type: string
+            - type: string
+              nullable: true
+    CardStateResponse:
+      type: object
+      required: [cardId, status]
+      properties:
+        cardId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [PUBLISHED, UNPUBLISHED]
+    CompanyInput:
+      type: object
+      required: [name, sector]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        sector:
+          type: string
+          minLength: 1
+          maxLength: 80
+    CompanyResponse:
+      type: object
+      required: [company]
+      properties:
+        company:
+          type: object
+          required: [id, name, sector]
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
+            sector:
+              type: string
+    JoinCompanyRequest:
+      type: object
+      required: [invitationCode]
+      properties:
+        invitationCode:
+          type: string
+          pattern: "^[0-9a-fA-F]{32}$"
+    InvitationResponse:
+      type: object
+      required: [invitation]
+      properties:
+        invitation:
+          type: object
+          required: [id, companyId, code, createdAt]
+          properties:
+            id:
+              type: string
+              format: uuid
+            companyId:
+              type: string
+              format: uuid
+            code:
+              type: string
+              pattern: "^[0-9a-f]{32}$"
+            createdAt:
+              type: string
+              format: date-time
+    RecruiterNotifications:
+      type: object
+      required: [notifications, unreadCount, checkedAt]
+      properties:
+        notifications:
+          type: array
+          items:
+            type: object
+            required: [cardId, cardTitle, newLikes]
+            properties:
+              cardId:
+                type: string
+                format: uuid
+              cardTitle:
+                type: string
+              newLikes:
+                type: integer
+                minimum: 1
+        unreadCount:
+          type: integer
+          minimum: 0
+        checkedAt:
+          type: string
+          format: date-time
+    MessageRequest:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+          minLength: 1
+          maxLength: 1000
+    MatchMessage:
+      type: object
+      required: [id, senderId, body, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        senderId:
+          type: string
+          format: uuid
+        body:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    MessagesResponse:
+      type: object
+      required: [messages, nextCursor]
+      properties:
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/MatchMessage"
+        nextCursor:
+          type: string
+          nullable: true
+    MessageResponse:
+      type: object
+      required: [message]
+      properties:
+        message:
+          $ref: "#/components/schemas/MatchMessage"
+    ApplicationRequest:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+          minLength: 1
+          maxLength: 2000
+    ApplicationResponse:
+      type: object
+      required: [application]
+      properties:
+        application:
+          type: object
+          required: [id, matchId, message, cvAvailable, createdAt]
+          properties:
+            id:
+              type: string
+              format: uuid
+            matchId:
+              type: string
+              format: uuid
+            message:
+              type: string
+            cvAvailable:
+              type: boolean
+            cvSizeBytes:
+              type: integer
+              nullable: true
+            createdAt:
+              type: string
+              format: date-time
+    ReportRequest:
+      type: object
+      required: [targetType, targetId, reason]
+      properties:
+        targetType:
+          type: string
+          enum: [CARD, USER, MESSAGE]
+        targetId:
+          type: string
+          format: uuid
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+    ReportResponse:
+      type: object
+      required: [report]
+      properties:
+        report:
+          type: object
+          required: [id, targetType, createdAt]
+          properties:
+            id:
+              type: string
+              format: uuid
+            targetType:
+              type: string
+              enum: [CARD, USER, MESSAGE]
+            createdAt:
+              type: string
+              format: date-time
+    AccountExport:
+      type: object
+      required: [account, profile, swipes, matches, messages, applications]
+      properties:
+        account:
+          type: object
+          required: [id, email, role, displayName, createdAt]
+          properties:
+            id:
+              type: string
+              format: uuid
+            email:
+              type: string
+              format: email
+            role:
+              type: string
+              enum: [CANDIDATE, RECRUITER]
+            displayName:
+              type: string
+              nullable: true
+            createdAt:
+              type: string
+              format: date-time
+        profile:
+          type: object
+          nullable: true
+          properties:
+            educationLevel:
+              type: string
+              nullable: true
+            yearsExperience:
+              type: integer
+              nullable: true
+            tags:
+              type: array
+              items:
+                type: object
+                required: [type, slug, label]
+                properties:
+                  type:
+                    type: string
+                  slug:
+                    type: string
+                  label:
+                    type: string
+        swipes:
+          type: array
+          items:
+            type: object
+            required: [id, cardId, action, createdAt]
+            properties:
+              id:
+                type: string
+                format: uuid
+              cardId:
+                type: string
+                format: uuid
+              action:
+                type: string
+                enum: [LIKE, PASS, GREEN_FLAG, RED_FLAG]
+              createdAt:
+                type: string
+                format: date-time
+        matches:
+          type: array
+          items:
+            type: object
+            required: [id, cardId, createdAt, endedAt]
+            properties:
+              id:
+                type: string
+                format: uuid
+              cardId:
+                type: string
+                format: uuid
+              createdAt:
+                type: string
+                format: date-time
+              endedAt:
+                type: string
+                format: date-time
+                nullable: true
+        messages:
+          type: array
+          description: Messages authored by the account only.
+          items:
+            type: object
+            required: [id, matchId, body, createdAt]
+            properties:
+              id:
+                type: string
+                format: uuid
+              matchId:
+                type: string
+                format: uuid
+              body:
+                type: string
+              createdAt:
+                type: string
+                format: date-time
+        applications:
+          type: array
+          description: Candidate-owned applications; CV bytes are not included.
+          items:
+            type: object
+            required: [id, matchId, message, createdAt]
+            properties:
+              id:
+                type: string
+                format: uuid
+              matchId:
+                type: string
+                format: uuid
+              message:
+                type: string
+              createdAt:
+                type: string
+                format: date-time

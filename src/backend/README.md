@@ -1,72 +1,74 @@
 # Backend API
 
-This directory will contain the Node.js and TypeScript REST/JSON backend API.
+This directory contains the Node.js and TypeScript REST/JSON backend API.
 It owns the PostgreSQL schema and database migrations. It also exposes the
 integration boundary used to send approved application data and matching
 requests to the Python matching service.
 
-> **Status:** The Fastify application foundation, JWT authentication,
-> candidate profile/feed/swipe routes, recruiter card and decision routes,
-> and match listing are implemented. The matching call has a 1-second timeout
-> and falls back to the most-recent feed. Run only with synthetic or approved
-> data; never commit credentials or personal data.
+> **Status:** Backend V2 routes cover authentication, account deletion/export,
+> candidate profiles/feed/swipes, recruiter companies/invitations/card
+> lifecycle/decisions/notifications, matches/chat, applications and CVs, and
+> reports. The matching call has a 1-second timeout and falls back to the
+> most-recent feed. Automated tests are not a substitute for the live Compose
+> and Android demonstration; follow [`tests/manual/MANUAL_V2_TEST.md`](../../tests/manual/MANUAL_V2_TEST.md).
+> CV storage is local-demo-only and unresolved for production (SRS Appendix B
+> issue 10). Use synthetic data only.
 
 ## Prerequisites
 
-- Node.js 22 LTS (see `.nvmrc`) and npm.
+- Node.js `>=22.12 <23` and npm.
 - Docker Desktop with Docker Compose.
 
 ## Database setup
 
-Run from the repository root unless stated otherwise.
+Run from the repository root unless stated otherwise. Docker Compose needs all
+values in `.env.example`, including the PostgreSQL, read-only matching role,
+Neo4j, JWT and matching-service secrets. Replace the placeholders with random
+local values; never reuse production credentials.
 
 1. Create a `.env` file in the repository root (it is ignored by Git) with
-   these variables. Choose your own local password and use the same values in
-   `DATABASE_URL`:
+   local-only values:
 
-   ```bash
-   POSTGRES_DB=adoptajob
-   POSTGRES_USER=adoptajob
-   POSTGRES_PASSWORD=<your-local-password>
-   POSTGRES_PORT=5432
-   DATABASE_URL=postgresql://adoptajob:<your-local-password>@localhost:5432/adoptajob?schema=public
-   JWT_SECRET=<at-least-32-random-characters>
-   MATCHING_SERVICE_API_KEY=<at-least-16-random-characters>
+   ```powershell
+   Copy-Item .env.example .env
+   # Edit .env and replace every placeholder with a random local-only value.
    ```
 
-   Docker Compose reads the `POSTGRES_*` values and Prisma reads
-   `DATABASE_URL` from this same file.
-
-2. Start PostgreSQL 16 and wait until it is healthy:
+2. Start the complete local stack and wait until it is healthy:
 
    ```bash
-   docker compose up -d postgres
+   docker compose up --build -d
    docker compose ps
    ```
 
-3. Install dependencies and apply the committed migrations:
+   This starts PostgreSQL, Neo4j, the matching API, graph-sync and the backend.
+   The backend container applies committed Prisma migrations on startup.
 
-   ```bash
+3. Install backend dependencies and generate the Prisma client for local
+   commands and tests:
+
+   ```powershell
    cd src/backend
    npm ci
-   npm run db:deploy
    npm run db:generate
    ```
 
-4. Optionally load synthetic demo data (see [Seed data](#seed-data)):
+4. Load synthetic demo data (see [Seed data](#seed-data)):
 
-   ```bash
+   ```powershell
    npm run db:seed
    ```
 
-5. Start the backend in development mode:
+5. Check backend liveness/readiness:
 
-   ```bash
-   npm run dev
+   ```powershell
+   Invoke-RestMethod http://localhost:3000/health
+   Invoke-RestMethod http://localhost:3000/ready
    ```
 
-   The API listens on `http://localhost:3000` by default. Check `GET /health`
-   and `GET /ready` before using application routes.
+   If running the backend directly on the host instead of Compose, run
+   `npm run dev` from `src/backend`. `GET /ready` checks both PostgreSQL and
+   the matching service.
 
 ## Database commands
 
@@ -83,6 +85,8 @@ Run from the repository root unless stated otherwise.
 | `npm run build` | Compile TypeScript to `dist/`. |
 | `npm run typecheck` | Type-check `src/`, then `prisma/` (seed) and `tests/` without emitting files. |
 | `npm test` | Run backend tests. |
+| `npm run test:coverage` | Run tests and produce a V8 coverage report for `src/`. Current coverage is below the SRS 60% target; see the backlog. |
+| `npm audit` | Audit the locked dependency tree. |
 
 ## Read-only role for the matching service
 
@@ -122,13 +126,13 @@ one deleted card, and about 120 swipes of all four actions. Some cards are
 much more popular than others, so candidates share likes for the graph
 ranking (REQ-ML-007).
 
-Recruiters have decided some likes: 16 decisions and 10 matches with chat
-messages and 6 applications (no CV files: upload storage is undecided). One
-match ended with an unmatch, and one shows "Account deleted" because its
+Recruiters have decided some likes: 16 independent rows in
+`recruiter_decisions` and 10 matches with chat messages and 6 applications.
+One match ended with an unmatch, and one shows "Account deleted" because its
 candidate deleted their account. There are 2 reports (a card and a user) and
-1 candidate with no sign-in for over 12 months (REQ-COMP-001). Each decision
-is stored both on the swipe (`swipes.decision`, still read by the backend)
-and in `recruiter_decisions`, until the backend switches over.
+1 candidate with no sign-in for over 12 months (REQ-COMP-001). The seed does
+not include real CVs; do not treat the synthetic local storage configuration
+as a production decision.
 
 At the load-test size: 2,584 swipes, 222 matches, 753 messages, 111
 applications and 5 inactive candidates; 759 of the 1,225 candidate pairs

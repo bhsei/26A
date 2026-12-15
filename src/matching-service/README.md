@@ -17,5 +17,15 @@ and swipe/card IDs. Protected attributes and photos are never queried or accepte
 ```powershell
 python -m pip install -r requirements.txt
 python -m uvicorn main:app --reload --port 4000
+```
 
-The service requires MATCHING_DATABASE_URL (signing in as the read-only matching_readonly role) and MATCHING_SERVICE_API_KEY (loaded from the root .env file when running locally). Request IDs are propagated via X-Request-Id without logging PII.
+Run the matching-service tests with:
+
+```powershell
+python -m pytest
+```
+
+The service requires `MATCHING_DATABASE_URL` (using the read-only
+`matching_readonly` role) and `MATCHING_SERVICE_API_KEY` (loaded from the root
+`.env` file when running locally). Request IDs are propagated via
+`X-Request-Id` without logging PII.
