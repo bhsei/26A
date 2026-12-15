@@ -180,3 +180,66 @@
 - **Result:** Revision recommended before the DSD is used as the implementation
   and testing handoff baseline. Team E's response and Team A verification remain
   pending.
+
+## 2026-12-16
+
+### V2 backend implementation, documentation and validation
+
+- **Tasks:** BACKEND-010 to BACKEND-014, API contract alignment, manual-test
+  preparation and project-record maintenance.
+- **Work:** Implemented the V2 backend scope in the current working tree:
+  account deletion/export; company creation and single-use invitations;
+  recruiter card editing, publishing, hiding and deletion; independent
+  recruiter decisions and notifications; match and sign-in checkpoints;
+  chat, unmatch, applications, local-demo PDF CV upload/download and reports.
+  Added focused route tests and retained Prisma as the PostgreSQL schema and
+  migration owner. The matching service retains read-only database access.
+- **Contract and documentation:** Updated `docs/design/API_CONTRACT.md` and
+  `docs/design/openapi.yaml` to V2; tightened the account-export response
+  schema; corrected the production base URL to match the unprefixed routes;
+  clarified root/backend setup and implementation status; updated the
+  operational backlog and changelog; and prepared
+  `tests/manual/MANUAL_V2_TEST.md` with synthetic-only company, card, swipe,
+  recruiter-decision, chat, CV, report, export, unmatch and account-deletion
+  checks.
+- **Privacy and scope limits:** CVs use private local-demo filesystem storage,
+  PDF signature validation and a 5 MiB limit. This is not a production upload
+  decision. The current personal-data export excludes CV bytes, reports and
+  other participants' messages; SRS Appendix B issues 9 and 10 remain open.
+- **SAD review:** Reviewed Peter's `docs/design/New SAD v1.6.md` without
+  editing the colleague-owned draft. Its 2026-11-26 branch/API snapshot,
+  planned-only Neo4j status and shared-recruiter-decision defect need
+  reconciliation with the V2 Python/Neo4j configuration, API v2.0.0 and
+  `recruiter_decisions`. The document correctly states that source presence is
+  not execution evidence; the Docker/Android acceptance gates remain open.
+- **Matching-service documentation check:** Corrected the root README's
+  Python installer prerequisite and closed the missing code fence in
+  `src/matching-service/README.md`. The matching service's dependency list
+  remains unpinned with no lockfile, and its pytest suite could not run here
+  because pytest and the service dependencies are not installed; this remains
+  a team-owned REQ-BUILD-001/CI follow-up, not a passed check.
+- **Validation:** `npm run test:coverage` passed, 55 tests; line coverage is
+  42.93%, below the SRS 60% target. `npm run typecheck`, `npm run build`,
+  `npm run db:validate`, `npm audit`, `npm audit --omit=dev` and Redocly
+  OpenAPI lint passed. Redocly emitted one expected warning for the local
+  `localhost` server URL.
+- **Environment:** These checks ran with Node.js `v26.15.0` and npm
+  `11.21.3`, outside the package engine range `>=22.12 <23`. They are useful
+  local evidence but must be repeated on Node 22 before release. Docker and
+  `nvm` are not available in the current environment, so Compose startup,
+  migrations/seed on a fresh database, graph deletion propagation and Android
+  V2 E2E were not run.
+- **Prior V0 setup-log interpretation:** The `nvm` errors mean the version
+  manager command is absent, not that the app failed. Node `v26.15.0` is
+  outside the supported major version; install Node 22.12+ (or nvm-windows
+  and then Node 22) and open a fresh terminal. The `docker` errors mean the
+  Docker CLI/Desktop is unavailable or not started; install/start Docker
+  Desktop and verify `docker compose version`. These environment blockers
+  explain why the V0 E2E sequence stopped before testing application behavior.
+- **Time record:** Preparation and implementation involved repository audit,
+  route/contract reconciliation, focused tests, documentation and validation.
+  Exact elapsed work time was not measured, so no hours are claimed.
+- **Current status:** Changes are in the working tree on `dev`, HEAD
+  `0e1c1e4`; no V2 commit IDs are claimed. The manual procedure is prepared,
+  not executed. Node 22/Docker Compose and Android demonstration remain the
+  release-verification steps.

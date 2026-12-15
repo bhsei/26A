@@ -64,19 +64,22 @@ backend integration, architecture alignment and the planning documents
 - **Responsible contributors:** Jean-Baptiste SIMON for the
   architecture documentation; Levis for the graph responsibility; Alba for
   the relational boundary; Nils for matching ownership
-- **Status:** Documentation aligned; implementation pending
+- **Status:** Documentation and runtime foundations present; live verification pending
 - **Evidence:** `docs/requirements/SRS.md`,
   `docs/design/Architecture_Design.md`, `docs/design/database.md`,
-  `README.md`, component READMEs
+  `docker-compose.yml`, `src/matching-service/graph_sync/`, `README.md`,
+  component READMEs
 - **Change:** Confirmed PostgreSQL as relational source of truth, Neo4j as the
   matching graph projection, candidate-only swiping, recruiter acceptance, and
-  the Alba/Levis harmonization responsibility.
+  the Alba/Levis harmonization responsibility. V2 includes Compose and
+  graph-sync configuration, but live deletion/rebuild acceptance checks have
+  not been run.
 
 ## Commit references for `main` and `dev`
 
-### Current branch state at 2026-11-22
+### Historical branch snapshot at 2026-11-22
 
-- `main` points to the latest Peter documentation commits and is ahead of
+- At that time, `main` pointed to the latest Peter documentation commits and was ahead of
   `dev` on the SAD/API work. `dev` remains at its prior Android/seed/SRS
   baseline while the V0 integration implementation is in the working tree.
 - No implementation commit is attributed to Claude or another agent-host
@@ -85,13 +88,12 @@ backend integration, architecture alignment and the planning documents
   changes are recorded in this changelog and must be committed in small
   coherent batches before rebase/merge.
 
-`main` and `dev` currently point to `ed246b4` and are aligned. The branches
-contain the history below.
-contains the database, architecture, SRS and planning work listed below in
-addition to the history inherited from `main`. Agent-host session commits are
-omitted because they do not represent project deliverables. The author and
-committer are kept separate because some commits were authored by a teammate
-and committed by Jean-Baptiste.
+At the 2026-11-22 snapshot, `main` and `dev` both pointed to `ed246b4`. The
+branches contained the history below, including database, architecture, SRS
+and planning work. Agent-host session commits are omitted because they do not
+represent project deliverables. The author and committer are kept separate
+because some commits were authored by a teammate and committed by
+Jean-Baptiste. This is historical information, not the current branch state.
 
 | Milestone | Commit | Author | Committed by |
 |---|---|---|---|
@@ -124,16 +126,11 @@ The database documentation reference to `61ba7d3` is not present in the
 visible project history and must not be treated as an authoritative commit
 reference without local verification.
 
-## Working-tree status
+## Historical working-tree status (V0)
 
-The planning-record replacement and reference updates are committed as
-`bde8dac` and `d941876`. At the last verification, `dev` had no uncommitted
-changes. Future changes to these documents should be committed separately
-from application code.
-
-At the last inspection, the working tree was clean before this tracking
-update. The current update is intentionally limited to project records and
-the individual worklog.
+The planning-record replacement and reference updates were committed as
+`bde8dac` and `d941876`. At the last V0-era verification, `dev` had no
+uncommitted changes. This status predates the V2 work recorded below.
 
 ## Implemented backend batch
 
@@ -245,13 +242,59 @@ W<N> - Project tracking; record validation and dependency audit evidence
   matching build passes, Prisma schema validates and `git diff --check` passes.
   Live Docker, migration, seed and Android flows remain to be executed.
 
+## V2 backend implementation and validation (2026-12-16)
+
+- **Responsible contributor:** Jean-Baptiste SIMON
+- **Status:** Implemented in the working tree; not committed; live
+  Compose/Android demonstration pending.
+- **Evidence:** `src/backend/src/routes/`, `src/backend/prisma/`,
+  `docs/design/API_CONTRACT.md`, `docs/design/openapi.yaml`,
+  `tests/manual/MANUAL_V2_TEST.md`, `.github/workflows/backend-ci.yml`,
+  `plans/BACKLOG.md` and the individual worklog.
+- **Change:** Added account deletion/export; company creation and single-use
+  invitation joining; recruiter card edit/publish/hide/delete; recruiter-owned
+  decisions and notifications; `matches_seen_at` and `last_sign_in_at`;
+  chat, unmatch, applications and local-demo PDF CV handling; reports; and
+  backend tests. Prisma remains the PostgreSQL schema/migration owner; the
+  matching service uses a read-only database role. CV bytes, reports and
+  other participants' messages are not currently in the export; those scope
+  decisions remain open in SRS Appendix B issues 9 and 10.
+- **API/docs:** Brought the API contract and OpenAPI definition to V2,
+  documented V2 routes and error/authorization behavior, expanded the account
+  export schema, corrected the production base URL (no unimplemented `/v1`
+  prefix), and wrote a step-by-step manual V2 test guide. Updated root and
+  component README status/setup statements (including the matching-service
+  setup instructions), the backlog and this changelog.
+- **CI:** Added a backend workflow for locked Node 22 install, Prisma
+  generation/validation, typecheck, tests/coverage, build and OpenAPI lint.
+  Python matching-service and Android checks are not yet included.
+- **Validation on 2026-12-16:** `npm run test:coverage` passed (55 tests;
+  42.93% lines, below the SRS 60% requirement); `npm run typecheck`,
+  `npm run build`, `npm run db:validate`, `npm audit` and
+  `npm audit --omit=dev` passed. Redocly lint passed with one expected
+  localhost-server warning. Validation used Node.js `v26.15.0` and npm
+  `11.21.3`, although the backend requires Node `>=22.12 <23`; rerun on
+  Node 22 before release.
+- **Not verified:** Docker Compose is unavailable in this environment.
+  Database migration/seed on a fresh stack, graph deletion synchronization,
+  live API integration and Android V2 flows remain unexecuted. Python
+  matching dependencies are not installed here, so its pytest suite was not
+  run. The manual guide is prepared, not a test result.
+- **SAD review:** Peter's `New SAD v1.6.md` is explicitly a 2026-11-26 draft
+  and is not modified here. Its version/branch snapshot, planned-Neo4j
+  description and shared-recruiter-decision defect register need reconciliation
+  against the V2 API, graph-sync configuration and `recruiter_decisions`
+  model. Keep Docker/Android acceptance gates open until evidence exists.
+- **Current repository state:** Branch `dev`, HEAD `0e1c1e4`; V2 changes are
+  uncommitted. No new commit IDs are claimed.
+
 ## Next milestones
 
-- Select and evaluate the matching algorithm on synthetic fixtures.
-- Define the PostgreSQL-to-Neo4j canonical mapping, freshness, retry and
-  reconciliation policy.
-- Create and validate the OpenAPI contract.
-- Implement the Jean-Baptiste-owned backend API and its matching boundary.
-- Implement the Nils-owned matching service and the Levis/Alba graph pipeline.
-- Implement Peter's mobile prototype and Expo application.
-- Add seed data, tests, CI and the local swipe-feed POC.
+- Run the V2 manual protocol on Node `>=22.12 <23` with Docker Desktop, a
+  clean disposable database, synthetic seed data and an Android emulator.
+- Raise backend line coverage from 42.93% to the SRS 60% target and add
+  Python/Android CI checks.
+- Reconcile the SAD v1.6 draft and Android API parity against a selected,
+  immutable V2 release SHA.
+- Resolve SRS Appendix B issues 5, 8, 9, 10, 11, 12 and 13 without silently
+  changing requirements.
