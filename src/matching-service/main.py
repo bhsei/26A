@@ -1,4 +1,6 @@
 import os
+import threading
+from collections import OrderedDict
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
@@ -10,6 +12,7 @@ from fastapi import FastAPI, Header, Depends, HTTPException, Response, status
 from pydantic import BaseModel
 from sentence_transformers import SentenceTransformer, util
 import secrets
+import torch
 
 
 # Load .env file from the repository root (26A/.env) when running locally
@@ -53,6 +56,30 @@ def verify_api_key(x_api_key: Optional[str] = Header(default=None)):
 
 # Load the Sentence Transformer model once at startup
 model = SentenceTransformer("all-MiniLM-L6-v2")
+
+# Embeddings cache: text -> vector. A card's text only changes when the card or
+# its tags change, so each text is encoded once and reused by every request
+# (REQ-PERF-001). Keyed by the text itself, so an edited card is re-encoded
+# automatically. The lock lets one request at a time run the model: parallel
+# encodes on CPU slow each other down.
+EMBEDDING_CACHE_SIZE = int(os.getenv("EMBEDDING_CACHE_SIZE", "50000"))
+_embedding_cache: "OrderedDict[str, torch.Tensor]" = OrderedDict()
+_embedding_lock = threading.Lock()
+
+
+def embed(texts: list[str]) -> torch.Tensor:
+    """Embeddings of `texts`, in order, encoding only texts not seen before."""
+    with _embedding_lock:
+        missing = [t for t in dict.fromkeys(texts) if t not in _embedding_cache]
+        if missing:
+            for text, vector in zip(missing, model.encode(missing, convert_to_tensor=True)):
+                _embedding_cache[text] = vector
+        for text in texts:
+            _embedding_cache.move_to_end(text)
+        vectors = torch.stack([_embedding_cache[t] for t in texts])
+        while len(_embedding_cache) > EMBEDDING_CACHE_SIZE:
+            _embedding_cache.popitem(last=False)
+    return vectors
 
 
 class RankRequest(BaseModel):
@@ -123,20 +150,21 @@ def get_recommended_feed(candidate_id: str, limit: Optional[int] = None):
                 return [(card, 0.0) for card in selected]
 
             card_ids = [c["id"] for c in eligible_cards]
+            # One row per card with its tag labels already joined: about
+            # 7 times fewer rows to convert than one row per tag (REQ-PERF-001).
+            # The fixed order keeps a card's text identical between requests,
+            # so its cached embedding is reused.
             cur.execute(
                 """
-                SELECT ct.card_id, t.label, t.type
+                SELECT ct.card_id, string_agg(t.label, ', ' ORDER BY t.type, t.label) AS labels
                 FROM card_tags ct
                 JOIN tags t ON t.id = ct.tag_id
                 WHERE ct.card_id = ANY(%s::uuid[])
+                GROUP BY ct.card_id
                 """,
                 (card_ids,),
             )
-            card_tags_rows = cur.fetchall()
-
-    card_tags_map = {}
-    for row in card_tags_rows:
-        card_tags_map.setdefault(row["card_id"], []).append(row["label"])
+            card_tags_map = {row["card_id"]: row["labels"] for row in cur.fetchall()}
 
     # -------------------------------------------------------------
     # 3. NLP SCORING WITH SENTENCE TRANSFORMERS (Embeddings)
@@ -155,7 +183,7 @@ def get_recommended_feed(candidate_id: str, limit: Optional[int] = None):
 
     card_texts = []
     for card in eligible_cards:
-        tags_str = ", ".join(card_tags_map.get(card["id"], []))
+        tags_str = card_tags_map.get(card["id"], "")
         text = (
             f"{card['title']}. {card.get('description') or ''} "
             f"Location: {card.get('location') or ''}. "
@@ -164,8 +192,8 @@ def get_recommended_feed(candidate_id: str, limit: Optional[int] = None):
         card_texts.append(text)
 
     # Encode texts into dense vectors and compute cosine similarity
-    candidate_emb = model.encode(candidate_text, convert_to_tensor=True)
-    card_embs = model.encode(card_texts, convert_to_tensor=True)
+    candidate_emb = embed([candidate_text])[0]
+    card_embs = embed(card_texts)
     similarities = util.cos_sim(candidate_emb, card_embs)[0]
 
     scored_cards = []
