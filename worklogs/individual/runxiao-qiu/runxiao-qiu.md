@@ -306,3 +306,37 @@
 - **Result:** Typecheck and all 26 backend tests pass. Against the local
   database a login updated `last_sign_in_at` (a wrong password did not), and
   a sign-out removed the expired row while the signed-out token was refused.
+
+## 2026-12-22
+
+### Database design v1.0
+
+- **Commit:** `4489169`
+- **Work:** Brought the database documentation up to date with the 16 Dec
+  schema and code: `users.interests_seen_at`, recruiter decisions stored only
+  in `recruiter_decisions`, account deletion as implemented by
+  `DELETE /account`, and the Neo4j score now used in ranking. Updated the UML
+  diagram, the Neo4j design (v0.5) and the mock fixture, which no longer
+  loaded after `swipes.decision` was dropped.
+- **Evidence:** `docs/design/database.md`, `docs/design/database-uml.mmd`,
+  `docs/design/database-uml.png`, `docs/design/neo4j-graph.md`,
+  `tests/fixtures/synthetic/mock-data.sql`
+- **Result:** The fixture loads on a freshly migrated database; open issues
+  7, 8, 11 and 12 closed.
+
+### Database verification, retention cleanup and decision race fix
+
+- **Work:** Verified the database release gates on PostgreSQL 16 in a
+  separate Compose stack: clean migration with no drift from the schema, seed,
+  graph sync with forced rebuild failures, and concurrent recruiter
+  decisions. Fixed the 500 answers on concurrent and malformed decision
+  requests. Implemented the REQ-COMP-001 retention cleanup in the backend
+  (inactive accounts, CVs of ended matches, old reports), reusing the account
+  deletion code.
+- **Evidence:** `docs/testing/DATABASE_VERIFICATION.md`,
+  `src/backend/src/retention.ts`, `src/backend/src/account-deletion.ts`,
+  `src/backend/src/routes/recruiter.ts`, `src/backend/tests/retention.test.ts`,
+  `src/backend/tests/v2-routes.test.ts`
+- **Result:** All checks pass and 60 backend tests pass. Found that the
+  backend cannot start because the generated Prisma client is not compiled;
+  to decide with the team.
