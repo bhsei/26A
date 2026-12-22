@@ -5,6 +5,8 @@ import { currentUser } from "./auth.js";
 import { ApiError } from "../errors.js";
 import { requestBody } from "./request-body.js";
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 interface RecruiterRouteOptions extends FastifyPluginOptions {
   config: AppConfig;
   prisma: PrismaClient;
@@ -206,10 +208,13 @@ export async function recruiterRoutes(app: FastifyInstance, options: RecruiterRo
       throw new ApiError(422, "VALIDATION_ERROR", "decision must be ACCEPT or DECLINE");
     }
 
-    const swipe = await prisma.swipe.findUnique({
-      where: { id: swipeId },
-      include: { card: true },
-    });
+    // A malformed id cannot name a swipe; PostgreSQL would reject it with a 500.
+    const swipe = UUID_PATTERN.test(swipeId)
+      ? await prisma.swipe.findUnique({
+          where: { id: swipeId },
+          include: { card: true },
+        })
+      : null;
     if (!swipe || swipe.card.companyId !== user.companyId ||
         swipe.action !== "LIKE" || swipe.card.kind !== "JOB" ||
         swipe.card.status === "DELETED") {
@@ -217,7 +222,7 @@ export async function recruiterRoutes(app: FastifyInstance, options: RecruiterRo
     }
 
     const decision = body.decision === "ACCEPT" ? "ACCEPTED" : "DECLINED";
-    const outcome = await prisma.$transaction(async (tx) => {
+    const decide = () => prisma.$transaction(async (tx) => {
       const savedDecision = await tx.swipeDecision.upsert({
         where: { swipeId_recruiterId: { swipeId: swipe.id, recruiterId: user.id } },
         create: { swipeId: swipe.id, recruiterId: user.id, decision },
@@ -246,6 +251,20 @@ export async function recruiterRoutes(app: FastifyInstance, options: RecruiterRo
         : null;
       return match;
     });
+    // Two concurrent requests for the same recruiter and like can both try to
+    // insert the decision (or the match); the loser gets a unique violation.
+    // Retrying once reads the winner's row, so a repeated decision answers 200
+    // and a different one 409 instead of 500 (SAD INT-11).
+    let outcome;
+    try {
+      outcome = await decide();
+    } catch (error) {
+      if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
+        outcome = await decide();
+      } else {
+        throw error;
+      }
+    }
     if (outcome) {
       return {
         swipeId: swipe.id,

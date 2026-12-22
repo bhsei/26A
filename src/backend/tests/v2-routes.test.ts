@@ -166,6 +166,59 @@ describe("V2 recruiter and match routes", () => {
     expect(db.match.upsert).toHaveBeenCalledTimes(2);
   });
 
+  it("answers a decision that lost a concurrent insert race with 200 or 409, not 500", async () => {
+    const swipe = {
+      id: "bfe45bc8-cc54-42d2-a546-c6a1a0fb1816",
+      candidateId: candidate.id,
+      cardId: "15099b6d-04f3-4f69-8e24-39414e4cf631",
+      action: "LIKE",
+      card: { companyId: recruiterOne.companyId, kind: "JOB", status: "PUBLISHED" },
+    };
+    const uniqueViolation = Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
+    const { app, db } = harness();
+    apps.push(app);
+    db.swipe.findUnique.mockResolvedValue(swipe);
+    db.match.upsert.mockImplementation(async ({ create }: { create: object }) => ({
+      ...create,
+      id: "5257abc9-9b85-4417-a784-d21cc12cde5b",
+      createdAt: new Date("2026-12-15T12:00:00.000Z"),
+    }));
+    const decide = async (decision: string) => app.inject({
+      method: "POST",
+      url: `/recruiter/interested/${swipe.id}/decision`,
+      headers: await authHeader(recruiterOne),
+      payload: { decision },
+    });
+
+    // The concurrent request already stored ACCEPTED: the same decision succeeds.
+    db.swipeDecision.upsert
+      .mockRejectedValueOnce(uniqueViolation)
+      .mockResolvedValueOnce({ swipeId: swipe.id, recruiterId: recruiterOne.id, decision: "ACCEPTED" });
+    const same = await decide("ACCEPT");
+    expect(same.statusCode).toBe(200);
+    expect(same.json().match.recruiterId).toBe(recruiterOne.id);
+
+    // A different decision after losing the race is a conflict.
+    db.swipeDecision.upsert
+      .mockRejectedValueOnce(uniqueViolation)
+      .mockResolvedValueOnce({ swipeId: swipe.id, recruiterId: recruiterOne.id, decision: "ACCEPTED" });
+    const different = await decide("DECLINE");
+    expect(different.statusCode).toBe(409);
+  });
+
+  it("answers 404 for a malformed swipe id instead of querying the database", async () => {
+    const { app, db } = harness();
+    apps.push(app);
+    const response = await app.inject({
+      method: "POST",
+      url: "/recruiter/interested/not-a-uuid/decision",
+      headers: await authHeader(recruiterOne),
+      payload: { decision: "ACCEPT" },
+    });
+    expect(response.statusCode).toBe(404);
+    expect(db.swipe.findUnique).not.toHaveBeenCalled();
+  });
+
   it("updates matches_seen_at and returns last-message and unread-match indicators", async () => {
     const { app, db } = harness();
     apps.push(app);
