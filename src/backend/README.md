@@ -156,14 +156,30 @@ rules, without one. The small hand-written dataset with fixed IDs in
 `tests/fixtures/synthetic/mock-data.sql` remains for tests that need exact
 expected results.
 
+## Data retention
+
+The backend applies the retention periods of REQ-COMP-001 itself
+(`src/retention.ts`). When it starts, and then every
+`RETENTION_CLEANUP_INTERVAL_H` hours (default 24; `0` turns it off), it:
+
+- deletes every account with no successful sign-in for 12 months
+  (`users.last_sign_in_at`), in the same way as `DELETE /account`
+  (`src/account-deletion.ts`, REQ-FUNC-004);
+- removes the CV of every application whose match has ended;
+- deletes reports older than 12 months.
+
+Each run logs `Retention cleanup finished` with the three counts. The default seed
+includes one candidate whose last sign-in is more than a year old, so the first
+run after `npm run db:seed` deletes one account.
+
 ## Schema ownership
 
 - `prisma/schema.prisma` and `prisma/migrations/` are the only source of the
   database schema. Never change tables by hand or from another service.
 - Tables and columns use snake_case so the data pipeline and matching service
   can consume a stable relational representation.
-- Integrity rules that Prisma cannot express (salary range, swipe decisions,
-  CV size, published date) are `CHECK` constraints at the end of the
+- Integrity rules that Prisma cannot express (salary range, recruiter
+  decisions, CV size, published date) are `CHECK` constraints at the end of the
   migration SQL.
 - No protected attributes (gender, age, nationality, photos, etc.) are stored,
   so they cannot become ranking inputs (REQ-COMP-004).
@@ -173,5 +189,5 @@ expected results.
 ## Data model
 
 The tables, relationships, constraints, indexes and design decisions
-(including the planned Neo4j graph store) are documented in
+(including the Neo4j graph store) are documented in
 [`docs/design/database.md`](../../docs/design/database.md), with a UML diagram.

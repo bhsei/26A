@@ -4,6 +4,7 @@ import type { AppConfig } from "../config.js";
 import { currentUser } from "./auth.js";
 import { ApiError } from "../errors.js";
 import { removeCv } from "../cv-storage.js";
+import { deleteAccount } from "../account-deletion.js";
 
 interface AccountRouteOptions extends FastifyPluginOptions {
   config: AppConfig;
@@ -68,72 +69,7 @@ export async function accountRoutes(app: FastifyInstance, options: AccountRouteO
 
   app.delete("/account", async (request, reply) => {
     const user = await currentUser(request, config.jwtSecret, prisma);
-    const now = new Date();
-    const cvKeys = await prisma.$transaction(async (tx) => {
-      const companyId = user.companyId;
-      const matches = await tx.match.findMany({
-        where: { OR: [{ candidateId: user.id }, { recruiterId: user.id }] },
-        select: { id: true, candidateId: true, recruiterId: true },
-      });
-      const matchIds = matches.map(({ id }) => id);
-      const messages = matchIds.length
-        ? await tx.message.findMany({ where: { matchId: { in: matchIds } }, select: { id: true } })
-        : [];
-      const messageIds = messages.map(({ id }) => id);
-      const applications = matchIds.length
-        ? await tx.application.findMany({
-            where: { matchId: { in: matchIds } },
-            select: { cvStorageKey: true },
-          })
-        : [];
-
-      if (messageIds.length) {
-        await tx.report.deleteMany({
-          where: { targetType: "MESSAGE", targetId: { in: messageIds } },
-        });
-      }
-      if (matchIds.length) {
-        await tx.message.deleteMany({ where: { matchId: { in: matchIds } } });
-        await tx.application.deleteMany({ where: { matchId: { in: matchIds } } });
-      }
-      await tx.report.deleteMany({
-        where: {
-          OR: [
-            { reporterId: user.id },
-            { targetType: "USER", targetId: user.id },
-          ],
-        },
-      });
-
-      const matchesToRemove = matches
-        .filter((match) =>
-          (match.candidateId === user.id && match.recruiterId === null) ||
-          (match.recruiterId === user.id && match.candidateId === null),
-        )
-        .map(({ id }) => id);
-      if (matchesToRemove.length) {
-        await tx.match.deleteMany({ where: { id: { in: matchesToRemove } } });
-      }
-      await tx.match.updateMany({
-        where: { OR: [{ candidateId: user.id }, { recruiterId: user.id }] },
-        data: { endedAt: now },
-      });
-
-      if (companyId) {
-        const remainingRecruiters = await tx.user.count({
-          where: { companyId, id: { not: user.id }, role: "RECRUITER" },
-        });
-        if (remainingRecruiters === 0) {
-          await tx.card.updateMany({
-            where: { companyId, status: "PUBLISHED" },
-            data: { status: "UNPUBLISHED" },
-          });
-        }
-      }
-
-      await tx.user.delete({ where: { id: user.id } });
-      return applications.flatMap(({ cvStorageKey }) => cvStorageKey ? [cvStorageKey] : []);
-    });
+    const cvKeys = await deleteAccount(prisma, user);
 
     try {
       await Promise.all(cvKeys.map((key) => removeCv(config.cvStoragePath, key)));

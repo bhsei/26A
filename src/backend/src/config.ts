@@ -11,6 +11,8 @@ export interface AppConfig {
   matchingApiKey: string;
   cvStoragePath: string;
   cvUploadsEnabled: boolean;
+  // Interval of the REQ-COMP-001 retention cleanup; 0 or absent disables it.
+  retentionCleanupIntervalMs?: number;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -33,6 +35,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error("MATCHING_TIMEOUT_MS must be a positive integer");
   }
 
+  const retentionHours = Number(env.RETENTION_CLEANUP_INTERVAL_H ?? 24);
+  if (!Number.isFinite(retentionHours) || retentionHours < 0) {
+    throw new Error("RETENTION_CLEANUP_INTERVAL_H must be 0 (disabled) or a positive number of hours");
+  }
+
   return {
     host: env.HOST ?? "0.0.0.0",
     port,
@@ -44,5 +51,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     matchingApiKey: env.MATCHING_SERVICE_API_KEY,
     cvStoragePath: env.CV_STORAGE_PATH ?? "./.data/cvs",
     cvUploadsEnabled: env.CV_UPLOADS_ENABLED === "true",
+    retentionCleanupIntervalMs: retentionHours * 60 * 60 * 1000,
   };
 }

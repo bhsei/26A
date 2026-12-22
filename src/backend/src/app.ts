@@ -17,6 +17,7 @@ import { applicationRoutes } from "./routes/applications.js";
 import { reportRoutes } from "./routes/reports.js";
 import { cardManagementRoutes } from "./routes/card-management.js";
 import { chatRoutes } from "./routes/chat.js";
+import { scheduleRetentionCleanup } from "./retention.js";
 
 export interface AppDependencies {
   config: AppConfig;
@@ -76,6 +77,17 @@ export function buildApp(overrides?: Partial<AppDependencies>) {
   app.register(async (instance) => applicationRoutes(instance, { config, prisma }));
   app.register(async (instance) => reportRoutes(instance, { config, prisma }));
   app.register(async (instance) => chatRoutes(instance, { config, prisma }));
+
+  // Retention cleanup (REQ-COMP-001): inactive accounts, CVs of ended matches
+  // and old reports. Starts once the server is ready; off when the interval is 0.
+  const retentionIntervalMs = config.retentionCleanupIntervalMs ?? 0;
+  if (retentionIntervalMs > 0) {
+    let stopRetention: (() => void) | undefined;
+    app.addHook("onReady", async () => {
+      stopRetention = scheduleRetentionCleanup(prisma, config.cvStoragePath, retentionIntervalMs, app.log);
+    });
+    app.addHook("onClose", async () => stopRetention?.());
+  }
 
   return app;
 }
