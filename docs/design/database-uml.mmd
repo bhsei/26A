@@ -20,6 +20,8 @@ classDiagram
     boolean age_confirmed
     boolean privacy_accepted
     timestamptz matches_seen_at ?
+    timestamptz interests_seen_at ?
+    timestamptz last_sign_in_at
     timestamptz created_at
     timestamptz updated_at
   }
@@ -84,8 +86,6 @@ classDiagram
     uuid candidate_id FK
     uuid card_id FK
     swipe_action action
-    recruiter_decision decision ?
-    timestamptz decided_at ?
     varchar36 idempotency_key ?
     timestamptz created_at
     UQ candidate_id + card_id
@@ -224,7 +224,6 @@ classDiagram
   cards ..> card_status
   cards ..> contract_type
   swipes ..> swipe_action
-  swipes ..> recruiter_decision
   recruiter_decisions ..> recruiter_decision
   reports ..> report_target
 

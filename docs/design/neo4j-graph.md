@@ -1,12 +1,14 @@
-# Neo4j Graph Design: AdoptAJob (v0.4, project part 2: aligned with the matching service code, SRS v0.8, DB design v0.2)
+# Neo4j Graph Design: AdoptAJob (v0.5, project part 2: graph score in the matching service, DB design v1.0)
 
-> Detailed graph design, extending [database.md section 7](database.md#7-neo4j-graph-store-planned). Owner: Levis (Team A).
+> Detailed graph design, extending [database.md section 7](database.md#7-neo4j-graph-store). Owner: Levis (Team A).
 >
-> **Status (2026-12-10):** the sync lives in `src/matching-service/graph_sync/`
+> **Status (2026-12-22):** the sync lives in `src/matching-service/graph_sync/`
 > (script, `recommendation.cypher`, README); validation steps are in
 > [`docs/testing/NEO4J_GRAPH_TEST.md`](../testing/NEO4J_GRAPH_TEST.md).
-> Open questions 1, 2 and 8 are answered (section 11). Sections 8.2 to 8.5
-> are a proposal for Nils and are not in `main.py` yet.
+> Since 2026-12-15 `main.py` adds the graph co-like score and applies the
+> REQ-ML-004 red-flag exclusion (Nils, commits `f0fca43`, `1cf9546`). Where the
+> implementation differs from the v0.4 proposal, sections 8.1 to 8.5 say so.
+> Open questions 1, 2, 4, 5, 7 and 8 are answered (section 11).
 > PostgreSQL remains the single source of truth; Neo4j is a disposable,
 > continuously-synchronised copy used only for graph-based recommendations.
 > Reference code for v0.4: the matching service (`main.py`, its `README`) and
@@ -16,6 +18,7 @@
 
 | Version | Date       | Changes |
 |---------|------------|---------|
+| v0.5    | 2026-12-22 | Aligned with the implemented hybrid ranking in `main.py` (Nils, 2026-12-15): graph weight `GRAPH_COLLAB_WEIGHT = 0.15`, timeout `NEO4J_QUERY_TIMEOUT = 0.25` s, inline co-like query instead of Query 1, red-flag exclusion by semantic similarity ≥ 0.70 within the same company instead of a shared `ROLE` tag, green-flag boost. §7.1 variables, §8 and §11 updated; DB design v1.0 (recruiter decisions moved out of `swipes`, not read by the graph). Updated by Alba. |
 | v0.4    | 2026-12-09 | Part 2 alignment with the matching service code. Nils' ranking is now an NLP semantic score (Sentence Transformers `all-MiniLM-L6-v2`, cosine similarity), no longer the +3/+2/+1 tag score: combination rewritten with a normalised graph score (§8.2), Query 2 retired (§8.3). The sync reads PostgreSQL through `MATCHING_DATABASE_URL` as `matching_readonly`, like `main.py`; Neo4j settings from `.env.example` (§7.1). Column-level grants on `users` and `companies`. `Tag.label` replaces `Tag.slug`; all ids stored as text. Gap found: `main.py` does not yet apply the REQ-ML-004 red-flag exclusion (§8.4, SQL proposed and tested). Integration contract for `main.py` with the REQ-REL-002 fallback (§8.5). |
 | v0.3    | 2026-11-18 | F-01/A-04 + REQ-ML-008: rebuild no longer wipes the graph (MERGE + sweep), so a failed rebuild keeps the previous graph; 3 retries; failure-injection test. A-03: single definition of a "live candidate" for tombstones. A-01/REQ-ML-004: red-flag exclusion extended to covered cards. F-05/REQ-COMP-004: profiling disclosure, `Company.sector` removed. REQ-REL-002: fallback when Neo4j is slow/unavailable. Proposed SRS wording (Appendix B, graph deletion). |
 | v0.2    | 2026-11-11 | Flags as swipe actions, soft-deleted cards excluded, differential deletion. |
@@ -161,20 +164,25 @@ compose and are never overridden).
 |----------|---------|-------------------------|-------|
 | `MATCHING_DATABASE_URL` | `main.py`, `graph_sync.py` | `postgresql://matching_readonly:…@localhost:5432/adoptajob?schema=public` | Read-only role. Both programs strip the Prisma `?schema=` parameter. |
 | `MATCHING_DB_PASSWORD` | DB setup | `changemematchinglocalonly` | Password of `matching_readonly`; letters and digits only, it goes into a URL. |
-| `NEO4J_URI` | `graph_sync.py`, `main.py` (part 2) | `bolt://localhost:7687` | Inside the compose network: `bolt://neo4j:7687` (service name to confirm). |
+| `NEO4J_URI` | `graph_sync.py`, `main.py` | `bolt://localhost:7687` | Inside the compose network: `bolt://neo4j:7687` (set in `docker-compose.yml`). |
 | `NEO4J_USER` / `NEO4J_PASSWORD` | same | `neo4j` / ≥ 8 characters | The sync refuses to start with a shorter password. |
 | `NEO4J_HTTP_PORT` / `NEO4J_BOLT_PORT` | docker compose | `7474` / `7687` | Neo4j Browser / Bolt. |
 | `MATCHING_SERVICE_URL` | backend | `http://matching:4000` | The service the graph score is added to. |
 | `MATCHING_SERVICE_API_KEY` | backend → `main.py` | ≥ 16 characters | Sent as `X-API-Key`. |
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` | Postgres container | `adoptajob` | **Owner role: never used by the matching service nor by the sync.** v0.3 read `POSTGRES_USER` and would have connected as the owner. |
 
-Proposed additions to `.env.example` for part 2 (defaults already in code):
+Optional ranking settings read by `main.py` (defaults in code, listed commented
+out in `.env.example`):
 
 ```
-# Matching service, graph score (optional, defaults shown).
-NEO4J_TIMEOUT_MS=500
-GRAPH_WEIGHT=0.2
+NEO4J_QUERY_TIMEOUT=0.25            # seconds; slower → graph term = 0
+GRAPH_COLLAB_WEIGHT=0.15            # weight of the normalised co-like score
+GREEN_FLAG_WEIGHT=0.1               # weight of the similarity to green-flagged cards
+RED_FLAG_SIMILARITY_THRESHOLD=0.70  # REQ-ML-004 exclusion threshold
 ```
+
+v0.4 proposed `NEO4J_TIMEOUT_MS=500` and `GRAPH_WEIGHT=0.2`; those names are
+not used.
 
 **Grants.** Already given by migration `20261203040200_matching_readonly_role`
 (`users(id, role)`, `swipes` column-level, full `companies`, `cards`, `tags`,
@@ -215,19 +223,26 @@ Runtime is logged. The target is a few seconds at seed scale (60 cards,
 
 ## 8. Ranking pipeline (part 2)
 
-### 8.1 Rules: `main.py` today vs the graph
+### 8.1 Rules: `main.py` vs the graph
 
 | Rule | `main.py` (SQL + NLP) | Graph (`recommendation.cypher`) |
 |------|-----------------------|---------------------------------|
 | Published cards only | `status = 'PUBLISHED' AND published_at IS NOT NULL` | `rec.status = 'PUBLISHED' AND rec.publishedAt IS NOT NULL` (v0.4) |
 | Never re-show a swiped card | `NOT EXISTS` swipe of any action | no `LIKED/PASSED/GREEN_FLAGGED/RED_FLAGGED` edge |
-| REQ-ML-004 red-flag exclusion (A-01) | **not implemented yet**: only the flagged card itself disappears, as a swiped card (§8.4) | Hard filter 2: red-flagged **Company Card** → every card of that company; red-flagged **Job Card** → cards of the same company sharing a `ROLE` tag (interpretation to confirm) |
-| Content score | cosine similarity, rounded to 4 decimals | none |
-| Behaviour score | none | Query 1 `graphScore` = similar candidates who positively swiped the card, +1 each time that swipe is a green flag |
-| Cold start (no tags and no profile) | most recent first, `score: 0.0` | Query 1 empty when the candidate has no positive swipe; Query 2 retired (§8.3) |
-| REQ-REL-002 fallback | | Neo4j slow (> `NEO4J_TIMEOUT_MS`, proposal 500 ms) or down → graph term = 0, NLP ranking alone |
+| REQ-ML-004 red-flag exclusion (A-01) | Implemented (§8.4): red-flagged Company Card → every card of that company; red-flagged Job Card → cards of the same company with cosine similarity ≥ 0.70 | Hard filter 2: red-flagged **Company Card** → every card of that company; red-flagged **Job Card** → cards of the same company sharing a `ROLE` tag (interpretation to confirm) |
+| Content score | cosine similarity + green-flag boost (`GREEN_FLAG_WEIGHT` × similarity to green-flagged cards, +0.05 same company), rounded to 4 decimals | none |
+| Behaviour score | `GRAPH_COLLAB_WEIGHT` × normalised co-like count from Neo4j (§8.2) | Query 1 `graphScore` = similar candidates who positively swiped the card, +1 each time that swipe is a green flag |
+| Cold start (no tags, no profile, no green flags) | most recent first, `score: 0.0`; no graph term | Query 1 empty when the candidate has no positive swipe; Query 2 retired (§8.3) |
+| REQ-REL-002 fallback | Neo4j slow (> `NEO4J_QUERY_TIMEOUT`, 0.25 s) or down → graph term = 0, NLP ranking alone | |
 
 ### 8.2 Combination
+
+**Implemented (2026-12-15):** `main.py` uses `w = GRAPH_COLLAB_WEIGHT = 0.15`.
+Its co-like query is written inline, not copied from Query 1: it counts
+distinct other candidates who `LIKED` or `GREEN_FLAGGED` a card the candidate
+also liked or green-flagged, with no extra point for green flags, and only
+for the eligible cards `main.py` already selected. The cold-start branch
+does not use the graph. The v0.4 proposal follows for reference.
 
 ```
 graphNorm(card) = graphScore(card) / max graphScore in this candidate's Query 1 result   ∈ [0, 1]
@@ -255,7 +270,15 @@ profile text, and `main.py`'s cold-start branch only triggers when the
 candidate has **no tags and no profile**, where Query 2 returns nothing. Keeping
 it would count tags twice. Query numbering (3, 4) is kept for the report.
 
-### 8.4 Gap: red-flag exclusion missing in `main.py` (REQ-ML-004)
+### 8.4 Red-flag exclusion in `main.py` (REQ-ML-004)
+
+**Implemented (2026-12-15), with a different reading of "similar":** a
+red-flagged Company Card hides every card of that company; a red-flagged Job
+Card hides cards of the same company whose embedding has cosine similarity
+≥ `RED_FLAG_SIMILARITY_THRESHOLD` (0.70) with it. The filter runs in Python
+after the SQL query, not as the SQL below. `recommendation.cypher` still uses
+the shared `ROLE` tag reading; aligning the two is open question 3. The v0.4
+analysis follows for reference.
 
 v0.3 stated that the exclusion is "also a hard filter in Nils' SQL feed". The
 current `main.py` only excludes cards the candidate has swiped, so other cards
@@ -289,6 +312,10 @@ The parameter tuple becomes `(candidate_id, candidate_id)`. Literals
 `RED_FLAG`, `COMPANY`, `ROLE` to confirm with Qiu.
 
 ### 8.5 Integration contract in `main.py` (sketch for Nils)
+
+**Implemented (2026-12-15)** as `get_neo4j_driver()` (lazy, thread-safe) and
+`get_collaborative_scores()` in `main.py`, with the names in §7.1. The sketch
+below is the v0.4 proposal.
 
 ```python
 # main.py, part 2: co-like graph score with the REQ-REL-002 fallback
@@ -366,9 +393,9 @@ shutdown (FastAPI lifespan); only the exception type is logged, never ids
 |---|----------|------|
 | 1 | How is a deleted account represented (hard delete or tombstone row)? (A-03) | Qiu: **answered**, hard delete (§6.3) |
 | 2 | Exact enum literals: swipe actions, `cards.kind`, `tags.type`; confirm `tags.label` as the tag name column | Qiu: **answered**, `LIKE/PASS/GREEN_FLAG/RED_FLAG`, `JOB/COMPANY`, `ROLE`, `tags.label` |
-| 3 | Exact reading of "same company/role" in REQ-ML-004 | Team / SRS |
-| 4 | Sync interval (`--loop 300`?), where the sync runs (second compose service reusing the matching image, or a background task of the service), Neo4j timeout | Nils |
-| 5 | Weight `w` (start 0.2) and confirmation that Query 2 is retired | Nils / team |
+| 3 | Exact reading of "same company/role" in REQ-ML-004: `main.py` uses semantic similarity ≥ 0.70 within the company, `recommendation.cypher` a shared `ROLE` tag | Team / SRS |
+| 4 | Sync interval (`--loop 300`?), where the sync runs (second compose service reusing the matching image, or a background task of the service), Neo4j timeout | Nils: **answered**, `graph-sync` Compose service every 300 s; timeout 0.25 s |
+| 5 | Weight `w` (start 0.2) and confirmation that Query 2 is retired | Nils: **answered**, `w = 0.15`; `main.py` uses no Query 2 |
 | 6 | Privacy notice and matching service README mention co-like profiling and the Neo4j copy | REQ-COMP-001 owner / Nils |
-| 7 | Add the REQ-ML-004 hard filter to `main.py` (§8.4) | Nils |
+| 7 | Add the REQ-ML-004 hard filter to `main.py` (§8.4) | Nils: **done** (2026-12-15), semantic-similarity reading (see 3) |
 | 8 | Grants of `matching_readonly`: add `users(id, role)` and `companies(id)` in the DB setup | Qiu: **done**, migration `20261203040200_matching_readonly_role` (`companies` is granted in full; narrowing it to `id` is optional) |

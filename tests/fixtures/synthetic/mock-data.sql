@@ -19,6 +19,7 @@
 --   candidates  a0000000-0000-0000-0000-00000000000N
 --   cards       d0000000-0000-0000-0000-00000000000N
 --   matches     e0000000-0000-0000-0000-00000000000N
+--   swipes      f0000000-0000-0000-0000-00000000000N
 --
 -- Expected results (use these in tests):
 --   * Collaborative signal for REQ-ML-007: candidates A and B both liked card
@@ -43,8 +44,8 @@
 BEGIN;
 
 TRUNCATE users, companies, invitation_codes, candidate_profiles, tags,
-  card_tags, candidate_tags, cards, swipes, matches, messages, applications,
-  reports
+  card_tags, candidate_tags, cards, swipes, recruiter_decisions, matches,
+  messages, applications, reports
   RESTART IDENTITY CASCADE;
 
 -- Tags ---------------------------------------------------------------------
@@ -155,18 +156,24 @@ INSERT INTO card_tags (card_id, tag_id) VALUES
 
 -- Swipes (likes, passes and flags) ------------------------------------------
 
-INSERT INTO swipes (candidate_id, card_id, action, decision, decided_at) VALUES
+INSERT INTO swipes (id, candidate_id, card_id, action) VALUES
   -- A and B both like D1; B also likes D3 (collaborative signal for A).
-  ('a0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'LIKE', 'ACCEPTED', now() - interval '1 day'),
-  ('a0000000-0000-0000-0000-000000000002', 'd0000000-0000-0000-0000-000000000001', 'LIKE', 'PENDING',  NULL),
-  ('a0000000-0000-0000-0000-000000000002', 'd0000000-0000-0000-0000-000000000003', 'LIKE', 'PENDING',  NULL),
-  ('a0000000-0000-0000-0000-000000000002', 'd0000000-0000-0000-0000-000000000004', 'LIKE', 'DECLINED', now() - interval '2 hours'),
-  ('a0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000005', 'PASS', NULL,       NULL),
-  ('a0000000-0000-0000-0000-000000000004', 'd0000000-0000-0000-0000-000000000005', 'LIKE', 'PENDING',  NULL),
-  -- Like on a Company Card: ranking signal only, no recruiter decision.
-  ('a0000000-0000-0000-0000-000000000004', 'd0000000-0000-0000-0000-000000000006', 'LIKE', NULL,       NULL),
-  ('a0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000002', 'GREEN_FLAG', NULL, NULL),
-  ('a0000000-0000-0000-0000-000000000004', 'd0000000-0000-0000-0000-000000000003', 'RED_FLAG',   NULL, NULL);
+  ('f0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'LIKE'),
+  ('f0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000002', 'd0000000-0000-0000-0000-000000000001', 'LIKE'),
+  ('f0000000-0000-0000-0000-000000000003', 'a0000000-0000-0000-0000-000000000002', 'd0000000-0000-0000-0000-000000000003', 'LIKE'),
+  ('f0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000002', 'd0000000-0000-0000-0000-000000000004', 'LIKE'),
+  ('f0000000-0000-0000-0000-000000000005', 'a0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000005', 'PASS'),
+  ('f0000000-0000-0000-0000-000000000006', 'a0000000-0000-0000-0000-000000000004', 'd0000000-0000-0000-0000-000000000005', 'LIKE'),
+  -- Like on a Company Card: ranking signal only, never decided by a recruiter.
+  ('f0000000-0000-0000-0000-000000000007', 'a0000000-0000-0000-0000-000000000004', 'd0000000-0000-0000-0000-000000000006', 'LIKE'),
+  ('f0000000-0000-0000-0000-000000000008', 'a0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000002', 'GREEN_FLAG'),
+  ('f0000000-0000-0000-0000-000000000009', 'a0000000-0000-0000-0000-000000000004', 'd0000000-0000-0000-0000-000000000003', 'RED_FLAG');
+
+-- Recruiter decisions: one row per recruiter and decided like. Likes with no
+-- row (A2 on D1 and D3, A4 on D5) are still pending for every recruiter.
+INSERT INTO recruiter_decisions (swipe_id, recruiter_id, decision, decided_at) VALUES
+  ('f0000000-0000-0000-0000-000000000001', 'b0000000-0000-0000-0000-000000000001', 'ACCEPTED', now() - interval '1 day'),
+  ('f0000000-0000-0000-0000-000000000004', 'b0000000-0000-0000-0000-000000000002', 'DECLINED', now() - interval '2 hours');
 
 -- Match, chat, application and report --------------------------------------
 

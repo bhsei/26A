@@ -1,10 +1,10 @@
 # Database Design
 ## For AdoptAJob
 
-Version 0.9  
+Version 1.0  
 Prepared by Alba (Qiu Runxiao), database owner  
 Software Engineering course, Team A (repository `bhsei/26A`)  
-2026-12-10
+2026-12-22
 
 ## Table of Contents
 <!-- TOC -->
@@ -14,7 +14,7 @@ Software Engineering course, Team A (repository `bhsei/26A`)
 * [4. Integrity Rules](#4-integrity-rules)
 * [5. Indexes](#5-indexes)
 * [6. Privacy and Deletion](#6-privacy-and-deletion)
-* [7. Neo4j Graph Store (planned)](#7-neo4j-graph-store-planned)
+* [7. Neo4j Graph Store](#7-neo4j-graph-store)
 * [8. Local Setup and Change Process](#8-local-setup-and-change-process)
 * [9. Open Issues](#9-open-issues)
 <!-- TOC -->
@@ -32,6 +32,7 @@ Software Engineering course, Team A (repository `bhsei/26A`)
 | Alba (Qiu Runxiao) | 2026-12-03 | Iteration 2: `users.matches_seen_at` for the match indicator; Neo4j sync implemented, graph relationship names aligned with it; open issues 2, 4 and 12 updated | 0.7 |
 | Alba (Qiu Runxiao) | 2026-12-07 | Neo4j added to Docker Compose; matching service connects as `matching_readonly`; open issue 4 updated | 0.8 |
 | Alba (Qiu Runxiao) | 2026-12-10 | `users.last_sign_in_at` for the inactivity rule; expired `revoked_tokens` removed at sign-out; scheduled graph sync; ranking described as the matching service's semantic similarity; open issues 3, 4, 7 and 9 updated | 0.9 |
+| Alba (Qiu Runxiao) | 2026-12-22 | Document migrations `20261216010000_recruiter_interests_seen_at` and `20261216020000_recruiter_decisions_authoritative` (Jean-Baptiste): `users.interests_seen_at` for the like indicator, `recruiter_decisions` is the only decision state (`swipes.decision`, `swipes.decided_at` and their checks dropped, index on `swipes (card_id, action)`); Neo4j co-like score and red/green flag rules now used in ranking (Nils); account deletion as implemented by `DELETE /account` (Jean-Baptiste); SAD link fixed; open issues 4, 7, 8, 11 and 12 updated | 1.0 |
 
 ## 1. Purpose and Scope
 
@@ -40,8 +41,8 @@ PostgreSQL schema that is implemented (every migration in
 [`src/backend/prisma/migrations/`](../../src/backend/prisma/migrations/))
 and the Neo4j graph store the team has agreed to add.
 
-It complements the [Software Architecture Document](New%20SAD%20v1.6.md), section 3.4
-(Data View), which describes data authority and access boundaries between the
+It complements the [Software Architecture Document](SAD.md), section 3.4
+(Data model style), which describes data authority and access boundaries between the
 services. The schema itself is code and lives in
 [`src/backend/prisma/schema.prisma`](../../src/backend/prisma/schema.prisma);
 the SQL that creates it is in
@@ -50,7 +51,7 @@ the SQL that creates it is in
 | Store | Role | Status |
 |-------|------|--------|
 | PostgreSQL 16 | Main database and single source of truth for all application data | Implemented; synthetic demo data from `npm run db:seed` (see the [backend README](../../src/backend/README.md#seed-data)) |
-| Neo4j 5 Community | Harmonized graph projection used by the matching service | Sync implemented; Neo4j runs in Docker Compose; ranking does not use it yet |
+| Neo4j 5 Community | Harmonized graph projection used by the matching service | Sync implemented; Neo4j runs in Docker Compose; the matching service adds its co-like score to the ranking, with a fallback when Neo4j is slow or down |
 
 ## 2. Architecture Decisions
 
@@ -83,7 +84,7 @@ arrows point to the enumeration a column uses.
 
 | Table | Purpose | Key fields | SRS |
 |-------|---------|------------|-----|
-| `users` | Candidates and recruiters | `email` (unique), `password_hash`, `role`, `company_id`, `privacy_consent_at`, `privacy_notice_version`, `age_confirmed`, `privacy_accepted`, `matches_seen_at`, `last_sign_in_at` | REQ-FUNC-001..004, REQ-FUNC-018, REQ-SEC-001, REQ-COMP-001 |
+| `users` | Candidates and recruiters | `email` (unique), `password_hash`, `role`, `company_id`, `privacy_consent_at`, `privacy_notice_version`, `age_confirmed`, `privacy_accepted`, `matches_seen_at`, `interests_seen_at`, `last_sign_in_at` | REQ-FUNC-001..004, REQ-FUNC-018, REQ-FUNC-024, REQ-SEC-001, REQ-COMP-001 |
 | `companies` | Company shared by one or more recruiters | `name`, `sector` | REQ-FUNC-003, REQ-ML-002 |
 | `invitation_codes` | Single-use codes to join an existing company | `company_id`, `code` (unique), `created_by_id`, `used_by_id`, `used_at` | REQ-FUNC-025 |
 | `candidate_profiles` | Optional candidate background | `education_level`, `years_experience` (all nullable) | REQ-FUNC-005..006 |
@@ -91,8 +92,8 @@ arrows point to the enumeration a column uses.
 | `card_tags` | Tags of a card | `card_id`, `tag_id` | REQ-FUNC-008, REQ-ML-001 |
 | `candidate_tags` | Desired roles, skills, locations and contract types of a candidate | `candidate_id`, `tag_id` | REQ-FUNC-005, REQ-ML-001 |
 | `cards` | Company and job cards | `kind`, `status` (draft, published, unpublished, deleted), `title`, `description`, `location`, `contract_type`, salary range, `perks`, `image_url`, `published_at` | REQ-FUNC-008..011 |
-| `swipes` | One action per candidate and card (like, pass, green flag or red flag); likes on Job Cards carry the recruiter decision | `action`, `decision` (pending, accepted, declined), `decided_at`, `idempotency_key` | REQ-FUNC-011..017, REQ-REL-001, REQ-ML-003..004 |
-| `recruiter_decisions` | One recruiter's decision on a like; no row means not decided yet. Not used by the backend yet (open issue 11) | `swipe_id`, `recruiter_id`, `decision` (accepted, declined), `decided_at` | REQ-FUNC-016..017 |
+| `swipes` | One action per candidate and card (like, pass, green flag or red flag) | `action`, `idempotency_key` | REQ-FUNC-011..017, REQ-REL-001, REQ-ML-003..004 |
+| `recruiter_decisions` | One recruiter's decision on a like on a Job Card; no row means that recruiter has not decided yet. The only place decisions are stored | `swipe_id`, `recruiter_id`, `decision` (accepted, declined), `decided_at` | REQ-FUNC-016..017 |
 | `matches` | Accepted likes, one per accepting recruiter | `candidate_id`, `recruiter_id`, `card_id`, `ended_at` | REQ-FUNC-017..019, REQ-FUNC-022, REQ-ML-006 |
 | `messages` | Chat messages inside a match | `body` (max 1,000 characters) | REQ-FUNC-020 |
 | `applications` | Application message and CV reference | `message`, `cv_storage_key`, `cv_size_bytes` | REQ-FUNC-021 |
@@ -106,14 +107,15 @@ arrows point to the enumeration a column uses.
 | A recruiter belongs to one company; several recruiters can share it. Candidates belong to none. | "Create or join a company" (REQ-FUNC-003). |
 | Deleting a card sets its status to `DELETED` instead of removing the row. | REQ-FUNC-009: existing matches on a deleted card stay visible as "Position closed". The card leaves every feed (only `PUBLISHED` cards are shown) and the backend leaves pending likes on deleted cards out of the interested-candidates list. Rows are physically removed only when the whole company is deleted. |
 | A recruiter joins an existing company with a single-use invitation code. | REQ-FUNC-025. The backend marks a code used with one conditional update (`WHERE used_at IS NULL`), so two recruiters cannot use the same code. If the recruiter later deletes their account, `used_by_id` becomes `NULL` but `used_at` stays, so the code remains used. |
-| Each recruiter's decision on a like is a row in `recruiter_decisions`. | REQ-FUNC-017: recruiters of the same company decide independently. `swipes.decision` allows only one decision per company and stays until the backend uses the new table (open issue 11). |
+| Each recruiter's decision on a like is a row in `recruiter_decisions`. | REQ-FUNC-017: recruiters of the same company decide independently. A like is pending for a recruiter while that recruiter has no row, so the interested-candidates list of each recruiter leaves out only the likes they decided (REQ-FUNC-016). A repeated request with the same decision is accepted; a different decision from the same recruiter is refused. Migration `20261216020000_recruiter_decisions_authoritative` copied the older company-wide decisions into this table (attributed to the card creator, or else the company's oldest recruiter) and dropped `swipes.decision` and `swipes.decided_at`. |
 | A match keeps its row when one party deletes their account; that party's column becomes `NULL`. | REQ-FUNC-004: the other party sees "Account deleted", and no identifier of the deleted user remains. |
 | Green and red flags are swipe actions, not a separate table. | REQ-FUNC-011: each card receives exactly one swipe (like, pass, green flag or red flag). One table with one unique key enforces that. |
 | Any swipe removes the card from the feed, flags included. | REQ-FUNC-011, REQ-FUNC-014 and REQ-FUNC-015. |
-| Only likes on Job Cards carry a recruiter decision. | REQ-FUNC-012: a like on a Company Card is a ranking signal only and adds the candidate to no interested-candidates list. The backend sets `PENDING` from the card kind; a `CHECK` only guarantees that passes and flags never carry a decision, because a `CHECK` cannot read the card's kind. |
+| Only likes on Job Cards receive recruiter decisions. | REQ-FUNC-012: a like on a Company Card is a ranking signal only and adds the candidate to no interested-candidates list. The backend lists and decides only likes on Job Cards; no `CHECK` enforces it, because a `CHECK` cannot read the swipe's action or the card's kind. |
 | A match is created only by a recruiter accepting a like. | REQ-ML-006: the final decision is always the recruiter's. |
 | Several recruiters of the same company can each match the same candidate on the same Job Card. | REQ-FUNC-017: each accepting recruiter gets their own match and chat. |
 | `users.matches_seen_at` is when the user last opened their matches list. | REQ-FUNC-018: matches created later are new and show an indicator. One timestamp per user is enough, because opening the list shows every match. |
+| `users.interests_seen_at` is when a recruiter last read their new-like notifications. | REQ-FUNC-024: likes on the company's Job Cards created later, and not yet decided by that recruiter, count as new. The backend sets it on every `GET /recruiter/notifications`; `NULL` means never read. Candidates leave it `NULL`. |
 | A swipe request carries a client-generated `Idempotency-Key` (UUID v4) stored in `swipes.idempotency_key`. | REQ-REL-001: if the app retries a request, the backend finds the existing row by `(candidate_id, idempotency_key)` and returns it instead of failing or creating a second swipe. The column is nullable so rows created by the seed and older code stay valid. |
 | Sign-out stores the token's `jti` in `revoked_tokens`; the backend rejects any token whose `jti` is there. | REQ-SEC-002. Access tokens are stateless JWTs, so a short denylist is the smallest change that invalidates one token. A row is only useful until `expires_at`, which is indexed for cleanup. The table has no foreign key to `users`, so it holds no personal data. |
 | `reports.target_id` has no foreign key. | A report must survive the deletion of the card, user or message it points to. |
@@ -134,8 +136,6 @@ migration.
 | One decision per recruiter and like, never `PENDING` | Primary key `(swipe_id, recruiter_id)`, `recruiter_decisions_decision_check` | REQ-FUNC-017 |
 | A match has at least one party left | `matches_party_check` | REQ-FUNC-004 |
 | One application per match | `UNIQUE (match_id)` on `applications` | REQ-FUNC-021 |
-| Only likes carry a decision; passes and flags never do | `swipes_decision_check` | REQ-FUNC-012, REQ-FUNC-017 |
-| A decision time needs a decision | `swipes_decided_at_check` | REQ-FUNC-017 |
 | A Job Card has a location and a contract type | `cards_job_fields_check` | REQ-FUNC-008 |
 | Only recruiters have a company | `users_company_role_check` | REQ-FUNC-003 |
 | Invitation codes are unique and not blank; a code with a user is marked used | `UNIQUE (code)`, `invitation_codes_code_not_blank_check`, `invitation_codes_used_check` | REQ-FUNC-025 |
@@ -146,8 +146,8 @@ migration.
 | CV at most 5 MB | `applications_cv_size_check` | REQ-FUNC-021 |
 
 Rules that need other tables are validated by the backend: every card has at
-least one tag, and a like gets a `PENDING` decision only when the card is a Job
-Card. Registration is refused unless the request confirms both the 18+ age
+least one tag, and recruiter decisions are recorded only for likes on Job
+Cards. Registration is refused unless the request confirms both the 18+ age
 check and the privacy notice; the backend then stores `age_confirmed` and
 `privacy_accepted` as `true`. The database defaults both to `false` and has no
 `CHECK` that they are `true`.
@@ -159,7 +159,7 @@ check and the privacy notice; the backend then stores `age_confirmed` and
 | `cards (status, published_at DESC)` | Published cards for the feed; most-recent fallback and cold start | REQ-FUNC-011, REQ-REL-002, REQ-ML-002 |
 | `swipes (candidate_id, card_id)` (unique) | Excluding cards a candidate already swiped | REQ-FUNC-011 |
 | `swipes (candidate_id, idempotency_key)` (unique) | Finding the swipe of a retried request | REQ-REL-001 |
-| `swipes (card_id, action, decision)` | Interested-candidates list per card; flag signals for ranking | REQ-FUNC-016, REQ-ML-003..004 |
+| `swipes (card_id, action)` | Interested-candidates list and new-like notifications per card; flag signals for ranking | REQ-FUNC-016, REQ-ML-003..004 |
 | `recruiter_decisions (recruiter_id)` | A recruiter's decisions; deleting a recruiter | REQ-FUNC-016..017 |
 | `invitation_codes (code)` (unique), `invitation_codes (company_id)` | Looking up a code; listing a company's codes | REQ-FUNC-025 |
 | `card_tags (tag_id)`, `candidate_tags (tag_id)` | Finding cards that share tags | REQ-ML-001 |
@@ -173,12 +173,18 @@ check and the privacy notice; the backend then stores `age_confirmed` and
 
 ## 6. Privacy and Deletion
 
-- **Account deletion** (REQ-FUNC-004): deleting a row in `users` cascades to the
-  user's profile, tags, swipes (flags included), recruiter decisions, messages
-  and reports. Matches remain for the other party, with the deleted user's
-  column set to `NULL` (open issue 8). Cards and companies remain;
+- **Account deletion** (REQ-FUNC-004): `DELETE /account` runs one
+  transaction and deletes the account immediately. It first removes every
+  message and application in the user's matches (from both parties), the
+  reports the user made, the reports about the user and about those messages,
+  and the matches whose other party is already deleted. The remaining matches
+  get `ended_at` and stay for the other party, with the deleted user's column
+  set to `NULL` (open issue 8). Deleting the `users` row then cascades to the
+  profile, tags, swipes (flags included) and recruiter decisions. CV files are
+  removed after the transaction. Cards and companies remain;
   `cards.created_by_id`, `invitation_codes.created_by_id` and
-  `invitation_codes.used_by_id` become `NULL`.
+  `invitation_codes.used_by_id` become `NULL`, and a company's published cards
+  are unpublished when its last recruiter leaves.
 - **Passwords** are stored only as adaptive hashes (`password_hash`,
   REQ-SEC-001); hashing is done by the backend.
 - **Consent** is recorded with a timestamp and the privacy-notice version
@@ -196,20 +202,20 @@ check and the privacy notice; the backend then stores `age_confirmed` and
   sector and permitted relationships described in section 7. Deleted accounts
   disappear from it on the next sync.
 
-## 7. Neo4j Graph Store (planned)
+## 7. Neo4j Graph Store
 
 Owners: Levis (graph) and Alba (sync). The sync is implemented in
 [`src/matching-service/graph_sync/`](../../src/matching-service/graph_sync/).
 Neo4j runs in Docker Compose (`neo4j` service, browser at
 `http://localhost:7474`). The `graph-sync` Compose service runs the sync every
-5 minutes (`GRAPH_SYNC_INTERVAL_S`). Still planned: its use in ranking.
-proposal: [neo4j-graph.md](neo4j-graph.md); validation steps:
+5 minutes (`GRAPH_SYNC_INTERVAL_S`), and the matching service uses the graph in
+ranking (section 7.4). Detailed design: [neo4j-graph.md](neo4j-graph.md); validation steps:
 [NEO4J_GRAPH_TEST.md](../testing/NEO4J_GRAPH_TEST.md).
 
 ### 7.1 Why a graph
 
-Tag overlap in PostgreSQL already ranks cards similar in content to those a
-candidate liked (REQ-ML-001 to 004). The graph adds similarity by behaviour:
+Semantic similarity on PostgreSQL data already ranks cards similar in content
+to the candidate's profile and flags (REQ-ML-001 to 004). The graph adds similarity by behaviour:
 cards liked by candidates who liked the same cards.
 
 ```cypher
@@ -229,7 +235,7 @@ messages, CVs or protected attributes.
 (:Candidate {id})
 (:Card {id, kind, status, publishedAt})
 (:Company {id})
-(:Tag {id, type, slug})
+(:Tag {id, type, label})
 
 (:Candidate)-[:LIKED|PASSED|GREEN_FLAGGED|RED_FLAGGED]->(:Card)
 (:Card)-[:TAGGED_WITH]->(:Tag)
@@ -277,17 +283,25 @@ Each node label has a uniqueness constraint on `id`.
 
 ### 7.4 Use in ranking
 
-The matching service (Nils) is to combine both scores (proposal in
-[neo4j-graph.md section 8](neo4j-graph.md); not in `main.py` yet):
+The matching service (Nils, [`main.py`](../../src/matching-service/main.py))
+reads PostgreSQL as `matching_readonly` and adds the graph score:
 
 ```text
-score = semantic similarity of profile and card text (PostgreSQL data, REQ-ML-001)
-      + weight × normalised number of similar candidates who liked the card (Neo4j)
+score = semantic similarity of profile and card text (REQ-ML-001)
+      + GREEN_FLAG_WEIGHT (0.1) × similarity to green-flagged cards, + 0.05 for the same company (REQ-ML-003)
+      + GRAPH_COLLAB_WEIGHT (0.15) × normalised number of candidates who liked or
+        green-flagged the same cards and also liked or green-flagged this card (Neo4j)
 ```
 
-If Neo4j does not answer in time, the matching service uses the PostgreSQL score
-alone, so the feed keeps working (D7, REQ-REL-002). Cards the candidate already
-swiped (liked, passed or flagged) are never recommended.
+Before scoring, cards from a company whose Company Card the candidate
+red-flagged are removed, and so are cards from the same company that are
+similar (cosine similarity ≥ `RED_FLAG_SIMILARITY_THRESHOLD`, 0.70) to a Job
+Card the candidate red-flagged (REQ-ML-004). A candidate with no profile, tags
+or green flags gets the most recent cards first (REQ-ML-002).
+
+If Neo4j does not answer within `NEO4J_QUERY_TIMEOUT` (0.25 s) or is down, the
+graph term is 0 and the feed keeps working (D7, REQ-REL-002). Cards the
+candidate already swiped (liked, passed or flagged) are never recommended.
 
 ### 7.5 Costs and risks
 
@@ -325,12 +339,12 @@ To change the schema:
 | 1 | Update the backlog with the actual database and architecture work already completed. | Jean-Baptiste | Open |
 | 2 | Define the canonical PostgreSQL-to-Neo4j field mapping and deduplication rules. | Alba, Levis | Closed (2026-12-03): section 7.2, implemented in `graph_sync.py`. |
 | 3 | Select and evaluate the matching algorithm on synthetic graph fixtures. | Nils | Closed (2026-11-11): the algorithm was selected in SRS Appendix B issue 2 (since 2026-11-25 the semantic similarity between the candidate's profile and the card text (Sentence Transformers `all-MiniLM-L6-v2`, cosine similarity), plus the graph co-like score, section 7.4). Evaluation on synthetic fixtures continues under issue 5 and REQ-ML-007. |
-| 4 | Implement the Neo4j pipeline, including freshness, retry, idempotency and deletion checks. | Alba, Levis | Partly done (2026-12-03): `graph_sync.py` covers retry, idempotency, deletion and count checks, tested on synthetic data. Neo4j added to Docker Compose (2026-12-07). Closed (2026-12-10): the `graph-sync` Compose service runs the sync every 5 minutes (`GRAPH_SYNC_INTERVAL_S`, default 300); interval to confirm with Nils. |
+| 4 | Implement the Neo4j pipeline, including freshness, retry, idempotency and deletion checks. | Alba, Levis | Partly done (2026-12-03): `graph_sync.py` covers retry, idempotency, deletion and count checks, tested on synthetic data. Neo4j added to Docker Compose (2026-12-07). Closed (2026-12-10): the `graph-sync` Compose service runs the sync every 5 minutes (`GRAPH_SYNC_INTERVAL_S`, default 300); interval confirmed by Nils (2026-12-15), who also set the ranking's Neo4j timeout to 250 ms. |
 | 5 | Load synthetic seed data with overlapping candidate likes so graph ranking has patterns to find. | Alba, Nils | Done (2026-12-10): popular cards make candidates share likes; at `--cards 1000 --candidates 50`, 759 of 1,225 candidate pairs share a liked card. The seed also adds decisions, matches, chat, applications, reports and inactive candidates. Nils to confirm for REQ-ML-007. |
 | 6 | Confirm the GDPR retention and deletion policy for both stores. | Team | Closed (2026-11-11): duplicate of SRS Appendix B issue 1, closed by REQ-FUNC-004 (24 h deletion), REQ-COMP-001 (retention periods) and REQ-ML-008. |
-| 7 | Decide how sign-out and account deletion invalidate tokens (REQ-SEC-002); a `users.tokens_valid_after` column is proposed. | Alba, Jean-Baptiste | Partly done (2026-11-21): sign-out is implemented with the `revoked_tokens` denylist (migration `20261121180737_match_per_recruiter`). Expired rows are deleted at every sign-out (2026-12-10). Still open: invalidating all of a user's tokens on account deletion (Jean-Baptiste, with the account-deletion route). |
-| 8 | Keep matches visible as "Account deleted" for the other party (REQ-FUNC-004). Related: SRS open issues 6 (what remains of a deleted account) and 11 (Iteration 1 criteria). | Alba, Jean-Baptiste | Schema done (2026-12-03, migration `20261203040100_keep_matches_of_deleted_accounts`); the account-deletion route is pending (Jean-Baptiste). `matches.candidate_id` and `matches.recruiter_id` are nullable with `ON DELETE SET NULL`; a `CHECK` keeps at least one of them set, so before deleting a user the backend must delete the matches whose other party is already `NULL`; otherwise the deletion fails. The app shows "Account deleted" when the other party's column is `NULL`, so no identifier of the deleted user remains. The deleted user's messages still cascade through `messages.sender_id`. Because `applications` hang off the match and would no longer cascade, the deletion transaction removes the deleted candidate's applications and CV files explicitly. Proposed to the team as the answer to SRS issue 6. |
+| 7 | Decide how sign-out and account deletion invalidate tokens (REQ-SEC-002); a `users.tokens_valid_after` column is proposed. | Alba, Jean-Baptiste | Closed (2026-12-16): sign-out is implemented with the `revoked_tokens` denylist (migration `20261121180737_match_per_recruiter`); expired rows are deleted at every sign-out (2026-12-10). Account deletion needs no extra column: every authenticated request loads the user named in the token, and the backend rejects the token with 401 when that user no longer exists, so all of a deleted user's tokens stop working at once. `users.tokens_valid_after` is not needed. |
+| 8 | Keep matches visible as "Account deleted" for the other party (REQ-FUNC-004). Related: SRS open issues 6 (what remains of a deleted account) and 11 (Iteration 1 criteria). | Alba, Jean-Baptiste | Done (2026-12-16): schema from migration `20261203040100_keep_matches_of_deleted_accounts` (2026-12-03), route `DELETE /account` (Jean-Baptiste, section 6). `matches.candidate_id` and `matches.recruiter_id` are nullable with `ON DELETE SET NULL`; a `CHECK` keeps at least one of them set, so the route first deletes the matches whose other party is already `NULL`. The remaining matches get `ended_at`, and the matches list shows them with status `ACCOUNT_DELETED`, so no identifier of the deleted user remains. The route also deletes the applications and CV files in those matches. To confirm with the team: the route deletes **all** messages of the deleted user's matches, the other party's included, while the decision proposed here (answer to SRS issue 6) removed only the deleted user's own messages, through `messages.sender_id`. |
 | 9 | Record inactivity for the 12-month retention rule (REQ-COMP-001). | Alba, Jean-Baptiste | Done (2026-12-10): migration `20261210063305_last_sign_in_at` adds `users.last_sign_in_at` (existing users start from `created_at`); set at registration and at every successful login. Still open: the job that deletes inactive accounts (SRS Appendix B issue 8). |
 | 10 | Record the 18+ confirmation given at registration (REQ-FUNC-001). | Alba, Jean-Baptiste | Implemented differently (2026-11-21): migration `20261121180737_match_per_recruiter` adds `users.age_confirmed boolean NOT NULL DEFAULT false` (and `privacy_accepted`), not the decided `adult_confirmed_at timestamptz NOT NULL`. The flag records that the user confirmed but not when; `users.created_at` gives the same time for now, because the backend refuses registration without the confirmation. To confirm with Jean-Baptiste whether the boolean is enough or a timestamp is still needed. |
-| 11 | Allow one match per accepting recruiter (REQ-FUNC-017). Iteration 2. | Alba, Jean-Baptiste | Partly done (2026-11-21): migration `20261121180737_match_per_recruiter` replaces `UNIQUE (candidate_id, card_id)` on `matches` with `UNIQUE (candidate_id, recruiter_id, card_id)`. Migration `20261203040000_recruiter_decisions` (2026-12-03) adds the `recruiter_decisions` table, with one decision per swipe and recruiter. Still pending: the recruiter routes must read and write it instead of `swipes.decision` and `swipes.decided_at` (Jean-Baptiste); a later migration then drops those two columns. SRS v1.1 settles the interested list (REQ-FUNC-016): a decision removes the candidate only from that recruiter's list. |
-| 12 | Store what each user has already seen, so the app can show match and like indicators (REQ-FUNC-018, REQ-FUNC-024). Iteration 2. | Alba, Jean-Baptiste | Partly done (2026-12-03): `users.matches_seen_at` covers the match indicator (REQ-FUNC-018); the backend must set it when the user opens the matches list (Jean-Baptiste). The like indicator (REQ-FUNC-024, Iteration 3) is still open. |
+| 11 | Allow one match per accepting recruiter (REQ-FUNC-017). Iteration 2. | Alba, Jean-Baptiste | Closed (2026-12-16): since 2026-11-21 migration `20261121180737_match_per_recruiter` replaces `UNIQUE (candidate_id, card_id)` on `matches` with `UNIQUE (candidate_id, recruiter_id, card_id)`. Migration `20261203040000_recruiter_decisions` (2026-12-03) adds the `recruiter_decisions` table, with one decision per swipe and recruiter. The recruiter routes now read and write only `recruiter_decisions`, and migration `20261216020000_recruiter_decisions_authoritative` copied the remaining company-wide decisions into it and dropped `swipes.decision` and `swipes.decided_at` (Jean-Baptiste). SRS v1.1 settles the interested list (REQ-FUNC-016): a decision removes the candidate only from that recruiter's list. |
+| 12 | Store what each user has already seen, so the app can show match and like indicators (REQ-FUNC-018, REQ-FUNC-024). Iteration 2. | Alba, Jean-Baptiste | Closed (2026-12-16): `users.matches_seen_at` (2026-12-03) covers the match indicator (REQ-FUNC-018) and is set when the user opens the matches list; `users.interests_seen_at` (migration `20261216010000_recruiter_interests_seen_at`) covers the like indicator (REQ-FUNC-024) and is set when a recruiter reads their notifications (Jean-Baptiste). |

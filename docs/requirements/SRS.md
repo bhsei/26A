@@ -1167,7 +1167,7 @@ Methods: **T** = Test (automated or manual), **A** = Analysis, **I** = Inspectio
 | REQ-ML-005 | I | Data folders | In progress | [tests/fixtures/synthetic](../../tests/fixtures/synthetic) |
 | REQ-ML-006 | I | Code review | Planned | |
 | REQ-ML-007 | T | TC-ML-007 | Planned | |
-| REQ-ML-008 | I, T | TC-ML-008 | In progress | [database.md section 7](../design/database.md#7-neo4j-graph-store-planned) |
+| REQ-ML-008 | I, T | TC-ML-008 | In progress | [database.md section 7](../design/database.md#7-neo4j-graph-store) |
 
 ## 5. Appendixes
 
