@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import type { PrismaClient } from "../../node_modules/.generated/prisma/client.js";
+import type { PrismaClient } from "../generated/prisma/client.js";
 import type { FastifyPluginOptions } from "fastify";
 import { ApiError } from "../errors.js";
 

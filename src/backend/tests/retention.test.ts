@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { PrismaClient } from "../node_modules/.generated/prisma/client.js";
+import type { PrismaClient } from "../src/generated/prisma/client.js";
 import { retentionCutoff, runRetentionCleanup } from "../src/retention.js";
 
 const now = new Date("2026-12-22T10:00:00.000Z");

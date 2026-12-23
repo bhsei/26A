@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app.js";
 import { signUserToken } from "../src/auth.js";
 import type { AppConfig } from "../src/config.js";
-import type { PrismaClient } from "../node_modules/.generated/prisma/client.js";
+import type { PrismaClient } from "../src/generated/prisma/client.js";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

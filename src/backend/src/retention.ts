@@ -1,5 +1,5 @@
 import type { FastifyBaseLogger } from "fastify";
-import type { PrismaClient } from "../node_modules/.generated/prisma/client.js";
+import type { PrismaClient } from "./generated/prisma/client.js";
 import { deleteAccount } from "./account-deletion.js";
 import { removeCv } from "./cv-storage.js";
 

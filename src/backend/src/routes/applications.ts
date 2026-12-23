@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyPluginOptions, FastifyRequest } from "fastify";
-import type { PrismaClient } from "../../node_modules/.generated/prisma/client.js";
+import type { PrismaClient } from "../generated/prisma/client.js";
 import type { AppConfig } from "../config.js";
 import { readCv, removeCv, storeCv } from "../cv-storage.js";
 import { currentUser } from "./auth.js";

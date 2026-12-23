@@ -4,7 +4,7 @@
 // writes its output. The same options always produce the same rows and IDs.
 // Only timestamps follow `now`, so cards always look recently published.
 
-import type { $Enums, Prisma } from "../../node_modules/.generated/prisma/client.js";
+import type { $Enums, Prisma } from "../../src/generated/prisma/client.js";
 import {
   APPLICATION_MESSAGES,
   CANDIDATE_MESSAGES,

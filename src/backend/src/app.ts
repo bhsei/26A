@@ -5,7 +5,7 @@ import { authRoutes } from "./routes/auth.js";
 import { feedRoutes } from "./routes/feed.js";
 import { healthRoutes } from "./routes/health.js";
 import { createDatabase } from "./database.js";
-import type { PrismaClient } from "../node_modules/.generated/prisma/client.js";
+import type { PrismaClient } from "./generated/prisma/client.js";
 import { loadConfig, type AppConfig } from "./config.js";
 import { candidateRoutes } from "./routes/candidate.js";
 import { recruiterRoutes } from "./routes/recruiter.js";

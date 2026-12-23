@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest, FastifyPluginOptions } from "fastify";
-import type { PrismaClient } from "../../node_modules/.generated/prisma/client.js";
+import type { PrismaClient } from "../generated/prisma/client.js";
 import type { AppConfig } from "../config.js";
 import { bearerToken, signUserToken, verifyUserToken, type AuthUser } from "../auth.js";
 import { hashPassword, verifyPassword } from "../password.js";

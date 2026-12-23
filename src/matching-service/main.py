@@ -16,10 +16,14 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel
 from sentence_transformers import SentenceTransformer, util
 
-# Load .env file from the repository root (26A/.env) when running locally
-env_path = Path(__file__).resolve().parents[2] / ".env"
-if env_path.exists():
-    load_dotenv(dotenv_path=env_path)
+# Load .env from the repository root (26A/.env) when running locally. Inside the
+# Docker image main.py sits at /app/main.py, which has no repository root above
+# it, so skip the file there and rely on the environment that Compose passes in.
+_parents = Path(__file__).resolve().parents
+if len(_parents) > 2:
+    env_path = _parents[2] / ".env"
+    if env_path.exists():
+        load_dotenv(dotenv_path=env_path)
 
 
 def get_clean_database_url() -> str:

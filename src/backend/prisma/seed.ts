@@ -13,19 +13,13 @@
 import { fileURLToPath } from "node:url";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { config } from "dotenv";
-import * as generatedClient from "../node_modules/.generated/prisma/client.js";
+import { PrismaClient } from "../src/generated/prisma/client.js";
 import { DEMO_CANDIDATE_EMAIL, DEMO_PASSWORD, DEMO_RECRUITER_EMAIL, COLD_START_CANDIDATE_EMAIL } from "./seed/data.js";
 import { DEFAULT_OPTIONS, generateSeed, type SeedData } from "./seed/generate.js";
 import { hashPassword } from "./seed/password.js";
 
 config({ path: fileURLToPath(new URL("../../../.env", import.meta.url)), quiet: true });
 
-// The client is generated into node_modules, where Node does not apply this
-// package's "type": "module", so tsx loads it as CommonJS and its exports end
-// up under `default`. Accept both shapes.
-const { PrismaClient } = ((generatedClient as { default?: typeof generatedClient }).default ??
-  generatedClient) as typeof generatedClient;
-type PrismaClient = InstanceType<typeof PrismaClient>;
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 

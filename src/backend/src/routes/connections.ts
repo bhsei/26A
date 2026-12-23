@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { FastifyInstance, FastifyPluginOptions, FastifyRequest } from "fastify";
-import type { PrismaClient } from "../../node_modules/.generated/prisma/client.js";
+import type { PrismaClient } from "../generated/prisma/client.js";
 import type { AppConfig } from "../config.js";
 import { currentUser } from "./auth.js";
 import { ApiError } from "../errors.js";

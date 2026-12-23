@@ -1,4 +1,4 @@
-import type { PrismaClient } from "../node_modules/.generated/prisma/client.js";
+import type { PrismaClient } from "./generated/prisma/client.js";
 
 // Deletes one account as REQ-FUNC-004 describes. Used by DELETE /account and by
 // the retention cleanup for inactive accounts (REQ-COMP-001), so both delete
