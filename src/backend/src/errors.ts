@@ -64,6 +64,12 @@ export function registerErrorHandler(app: FastifyInstance): void {
           message: "The request payload is too large",
         } satisfies ApiErrorBody);
       }
+      if (statusCode === 415) {
+        return reply.status(415).send({
+          code: "UNSUPPORTED_MEDIA_TYPE",
+          message: "The request content type is unsupported",
+        } satisfies ApiErrorBody);
+      }
       if (statusCode === 400) {
         return reply.status(400).send({
           code: "BAD_REQUEST",

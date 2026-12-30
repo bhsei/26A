@@ -9,9 +9,16 @@ interface FeedRouteOptions extends FastifyPluginOptions {
   prisma: PrismaClient;
 }
 
-async function candidateUser(request: FastifyRequest, config: AppConfig, prisma: PrismaClient) {
+async function ensureEligibleCandidate(request: FastifyRequest, config: AppConfig, prisma: PrismaClient) {
   const user = await currentUser(request, config.jwtSecret, prisma);
   if (user.role !== "CANDIDATE") throw new ApiError(403, "FORBIDDEN", "Candidate access is required");
+  const profile = await prisma.candidateProfile.findUnique({
+    where: { userId: user.id },
+    include: { tags: true },
+  });
+  if (!profile || !profile.educationLevel || profile.educationLevel === "NONE" || !profile.cvStorageKey) {
+    throw new ApiError(403, "PROFILE_INCOMPLETE", "Your profile is incomplete. Please complete your background profile (education, experience) and upload your master CV before discovering and interacting with jobs.");
+  }
   return user;
 }
 
@@ -37,7 +44,7 @@ function cardResponse(card: any, matchScore: number | null = null) {
       ? null
       : `${card.salaryMin}-${card.salaryMax}`,
     perks: card.perks.join(", ") || null,
-    matchScore,
+    matchScore: matchScore != null ? Math.round(matchScore * 100) : null,
     status: card.status,
     published: card.status === "PUBLISHED",
     createdAt: card.createdAt.toISOString(),
@@ -74,7 +81,7 @@ export async function feedRoutes(app: FastifyInstance, options: FeedRouteOptions
   };
 
   app.get("/candidate/feed", async (request) => {
-    const user = await candidateUser(request, config, prisma);
+    const user = await ensureEligibleCandidate(request, config, prisma);
     const limit = Number((request.query as { limit?: string }).limit ?? 20);
     const safeLimit = Number.isInteger(limit) ? Math.min(50, Math.max(1, limit)) : 20;
 
@@ -108,15 +115,37 @@ export async function feedRoutes(app: FastifyInstance, options: FeedRouteOptions
     }
 
     cards = cards.slice(0, safeLimit);
+
+    const [availableCount, likedCount, passedCount] = await Promise.all([
+      prisma.card.count({
+        where: {
+          status: "PUBLISHED",
+          publishedAt: { not: null },
+          swipes: { none: { candidateId: user.id } },
+        },
+      }),
+      prisma.swipe.count({
+        where: { candidateId: user.id, action: "LIKE" },
+      }),
+      prisma.swipe.count({
+        where: { candidateId: user.id, action: "PASS" },
+      }),
+    ]);
+
     return {
       cards: cards.map((card) => cardResponse(card, scores.get(card.id) ?? null)),
+      activity: {
+        availableCount,
+        likedCount,
+        passedCount,
+      },
       source,
       nextCursor: null,
     };
   });
 
   app.post("/candidate/swipes", async (request) => {
-    const user = await candidateUser(request, config, prisma);
+    const user = await ensureEligibleCandidate(request, config, prisma);
     const body = request.body as { cardId?: string; action?: string };
     const idempotencyKey = request.headers["idempotency-key"];
     if (typeof idempotencyKey !== "string" ||

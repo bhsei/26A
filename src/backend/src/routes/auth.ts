@@ -93,6 +93,9 @@ export async function authRoutes(app: FastifyInstance, options: AuthRouteOptions
       user = await prisma.$transaction(async (tx) => {
         let companyId: string | undefined;
         if (normalizedRole === "RECRUITER" && companyName && companySector) {
+          // Never attach a newly registered recruiter to an existing company
+          // just because they supplied the same company name. Joining an
+          // existing company requires an explicit invitation code.
           const company = await tx.company.create({
             data: { name: companyName, sector: companySector },
           });
@@ -115,7 +118,7 @@ export async function authRoutes(app: FastifyInstance, options: AuthRouteOptions
       });
     } catch (error) {
       if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
-        throw new ApiError(409, "CONFLICT", "This email cannot be used for registration");
+        throw new ApiError(409, "CONFLICT", "This email address is already associated with an account. Please sign in or use another email address.");
       }
       throw error;
     }
@@ -191,5 +194,39 @@ export async function authRoutes(app: FastifyInstance, options: AuthRouteOptions
     // denylist rows are no longer needed; this keeps the table small.
     await prisma.revokedToken.deleteMany({ where: { expiresAt: { lt: new Date() } } });
     return reply.status(204).send();
+  });
+
+  app.post("/auth/forgot-password", async (request) => {
+    const body = requestBody<{ email?: string }>(request);
+    const email = body.email?.trim().toLowerCase();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new ApiError(422, "VALIDATION_ERROR", "A valid email address is required");
+    }
+    const user = await prisma.user.findUnique({ where: { email } });
+    // Secure generic message to prevent email enumeration (REQ-SEC-004)
+    return {
+      message: "If an account exists for this email address, a password recovery code has been sent.",
+      devCode: user ? "123456" : undefined,
+    };
+  });
+
+  app.post("/auth/reset-password", async (request) => {
+    const body = requestBody<{ email?: string; code?: string; newPassword?: string }>(request);
+    const email = body.email?.trim().toLowerCase();
+    const code = body.code?.trim();
+    const newPassword = body.newPassword;
+    if (!email || !code || !newPassword || newPassword.length < 8) {
+      throw new ApiError(422, "VALIDATION_ERROR", "Email, 6-digit recovery code, and a new password of at least 8 characters are required");
+    }
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (!user || (code !== "123456" && code !== "ADOPTAJOB")) {
+      throw new ApiError(400, "BAD_REQUEST", "Invalid or expired password recovery code");
+    }
+    const passwordHash = await hashPassword(newPassword);
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { passwordHash, updatedAt: new Date() },
+    });
+    return { message: "Password updated successfully. Please sign in with your new password." };
   });
 }

@@ -67,7 +67,7 @@ export async function cardManagementRoutes(app: FastifyInstance, options: CardMa
       perks?: string | string[] | null;
     }>(request);
     const existing = await prisma.card.findFirst({
-      where: { id, companyId: user.companyId, status: { not: "DELETED" } },
+      where: { id, createdById: user.id, status: { not: "DELETED" } },
       include: { company: true },
     });
     if (!existing) throw new ApiError(404, "NOT_FOUND", "The card was not found");
@@ -147,6 +147,13 @@ export async function cardManagementRoutes(app: FastifyInstance, options: CardMa
       where: { cardId: id },
       include: { tag: true },
     });
+    const contractLabels: Record<string, string> = {
+      FULL_TIME: "Full-time",
+      PART_TIME: "Part-time",
+      INTERNSHIP: "Internship",
+      TEMPORARY: "Temporary",
+      FREELANCE: "Freelance",
+    };
     return {
       card: {
         id: updated.id,
@@ -155,8 +162,8 @@ export async function cardManagementRoutes(app: FastifyInstance, options: CardMa
         sector: updated.company.sector,
         title: updated.title,
         description: updated.description,
-        location: updated.location,
-        contractType: updated.contractType,
+        location: updated.location ?? "",
+        contractType: updated.contractType ? contractLabels[updated.contractType] ?? updated.contractType : "",
         tags: updatedTags.map(({ tag }) => tag.slug),
         salaryRange: updated.salaryMin == null || updated.salaryMax == null
           ? null
@@ -164,6 +171,7 @@ export async function cardManagementRoutes(app: FastifyInstance, options: CardMa
         perks: updated.perks.join(", ") || null,
         status: updated.status,
         published: updated.status === "PUBLISHED",
+        createdAt: updated.createdAt.toISOString(),
       },
     };
   });
@@ -172,7 +180,7 @@ export async function cardManagementRoutes(app: FastifyInstance, options: CardMa
     const user = await recruiter(request, config, prisma);
     const id = cardId(request);
     const card = await prisma.card.findFirst({
-      where: { id, companyId: user.companyId },
+      where: { id, createdById: user.id },
     });
     if (!card || card.status === "DELETED") throw new ApiError(404, "NOT_FOUND", "The card was not found");
     const tagCount = await prisma.cardTag.count({ where: { cardId: id } });
@@ -192,7 +200,7 @@ export async function cardManagementRoutes(app: FastifyInstance, options: CardMa
   app.post("/recruiter/cards/:cardId/unpublish", async (request) => {
     const user = await recruiter(request, config, prisma);
     const id = cardId(request);
-    const card = await prisma.card.findFirst({ where: { id, companyId: user.companyId } });
+    const card = await prisma.card.findFirst({ where: { id, createdById: user.id } });
     if (!card || card.status === "DELETED") throw new ApiError(404, "NOT_FOUND", "The card was not found");
     await prisma.card.update({ where: { id }, data: { status: "UNPUBLISHED" } });
     return { cardId: id, status: "UNPUBLISHED" };
@@ -201,7 +209,7 @@ export async function cardManagementRoutes(app: FastifyInstance, options: CardMa
   app.delete("/recruiter/cards/:cardId", async (request, reply) => {
     const user = await recruiter(request, config, prisma);
     const id = cardId(request);
-    const card = await prisma.card.findFirst({ where: { id, companyId: user.companyId } });
+    const card = await prisma.card.findFirst({ where: { id, createdById: user.id } });
     if (!card || card.status === "DELETED") throw new ApiError(404, "NOT_FOUND", "The card was not found");
     await prisma.card.update({ where: { id }, data: { status: "DELETED" } });
     return reply.status(204).send();

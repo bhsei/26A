@@ -4,6 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+layout.buildDirectory.set(file("${System.getProperty("user.home")}/.adoptajob-build/app"))
+
 android {
     namespace = "com.adoptajob.android"
     compileSdk = 35
@@ -12,8 +14,8 @@ android {
         applicationId = "com.adoptajob.android"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "2.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val configuredApiUrl = providers.gradleProperty("API_BASE_URL")
             .orElse(providers.environmentVariable("API_BASE_URL"))
@@ -23,10 +25,10 @@ android {
 
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
-    kotlinOptions { jvmTarget = "17" }
+    kotlinOptions { jvmTarget = "21" }
 
     buildTypes {
         debug {
@@ -36,6 +38,12 @@ android {
             manifestPlaceholders["usesCleartextTraffic"] = "false"
             isMinifyEnabled = false
         }
+    }
+}
+
+java {
+    toolchain {
+        languageVersion.set(JavaLanguageVersion.of(21))
     }
 }
 

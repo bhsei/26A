@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Briefcase Handle -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M44,30 h20 v-6 c0,-2.2 -1.8,-4 -4,-4 H48 c-2.2,0 -4,1.8 -4,4 v6 z M48,24 h12 v2 H48 v-2 z"/>
+    <!-- Briefcase Main Body -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M30,32 h48 c3.3,0 6,2.7 6,6 v26 c0,3.3 -2.7,6 -6,6 H30 c-3.3,0 -6,-2.7 -6,-6 V38 c0,-3.3 2.7,-6 6,-6 z"/>
+    <!-- Briefcase Clasp -->
+    <path
+        android:fillColor="#1E3A8A"
+        android:pathData="M50,42 h8 v6 h-8 z"/>
+    <!-- Heart Match Badge -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M70,58 c-2.2,-2.2 -5.8,-2.2 -8,0 c-2.2,-2.2 -5.8,-2.2 -8,0 c-2.2,2.2 -2.2,5.8 0,8 l8,8 l8,-8 c2.2,-2.2 2.2,-5.8 0,-8 z"/>
+</vector>

@@ -4,7 +4,7 @@
 // names are common first names with an initial, and every email uses the
 // reserved example.test domain. Never add real companies or people.
 
-import type { $Enums } from "../../src/generated/prisma/client.js";
+import type { $Enums } from "../../node_modules/.generated/prisma/client.js";
 
 type TagType = $Enums.TagType;
 type ContractType = $Enums.ContractType;

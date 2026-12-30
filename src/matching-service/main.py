@@ -1,3 +1,4 @@
+
 import logging
 import os
 import secrets
@@ -16,14 +17,19 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel
 from sentence_transformers import SentenceTransformer, util
 
-# Load .env from the repository root (26A/.env) when running locally. Inside the
-# Docker image main.py sits at /app/main.py, which has no repository root above
-# it, so skip the file there and rely on the environment that Compose passes in.
-_parents = Path(__file__).resolve().parents
-if len(_parents) > 2:
-    env_path = _parents[2] / ".env"
-    if env_path.exists():
-        load_dotenv(dotenv_path=env_path)
+# Load .env file from the repository root when running locally.
+# In Docker, use environment variables supplied by Docker Compose.
+env_path = next(
+    (
+        parent / ".env"
+        for parent in Path(__file__).resolve().parents
+        if (parent / ".env").is_file()
+    ),
+    None,
+)
+
+if env_path is not None:
+    load_dotenv(dotenv_path=env_path, override=False)
 
 
 def get_clean_database_url() -> str:

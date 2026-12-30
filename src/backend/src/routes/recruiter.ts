@@ -54,7 +54,7 @@ export async function recruiterRoutes(app: FastifyInstance, options: RecruiterRo
   app.get("/recruiter/cards", async (request) => {
     const user = await ensureRecruiter(request, config, prisma);
     const cards = await prisma.card.findMany({
-      where: { companyId: user.companyId!, status: { not: "DELETED" } },
+      where: { createdById: user.id, status: { not: "DELETED" } },
       include: { company: true, tags: { include: { tag: true } } },
       orderBy: { createdAt: "desc" },
     });
@@ -147,9 +147,8 @@ export async function recruiterRoutes(app: FastifyInstance, options: RecruiterRo
         },
         include: { company: true, tags: { include: { tag: true } } },
       });
-      for (const slug of body.tags ?? []) {
-        const normalized = slug.trim();
-        if (!normalized) continue;
+      const uniqueTags = [...new Set((body.tags ?? []).map((slug) => slug.trim()).filter(Boolean))];
+      for (const normalized of uniqueTags) {
         const tag = await tx.tag.upsert({
           where: { type_slug: { type: "SKILL", slug: normalized } },
           create: { type: "SKILL", slug: normalized, label: normalized },
@@ -168,14 +167,17 @@ export async function recruiterRoutes(app: FastifyInstance, options: RecruiterRo
   app.get("/recruiter/interested", async (request) => {
     const user = await ensureRecruiter(request, config, prisma);
     const cards = await prisma.card.findMany({
-      where: { companyId: user.companyId!, status: { not: "DELETED" } },
+      where: { createdById: user.id, kind: "JOB", status: { not: "DELETED" } },
       select: { id: true },
     });
+    if (cards.length === 0) {
+      return { swipes: [] };
+    }
     const swipes = await prisma.swipe.findMany({
       where: {
         cardId: { in: cards.map((card) => card.id) },
         action: "LIKE",
-        card: { kind: "JOB", status: { not: "DELETED" } },
+        card: { createdById: user.id, kind: "JOB", status: { not: "DELETED" } },
         decisions: { none: { recruiterId: user.id } },
       },
       include: {
@@ -215,7 +217,7 @@ export async function recruiterRoutes(app: FastifyInstance, options: RecruiterRo
           include: { card: true },
         })
       : null;
-    if (!swipe || swipe.card.companyId !== user.companyId ||
+    if (!swipe || swipe.card.createdById !== user.id ||
         swipe.action !== "LIKE" || swipe.card.kind !== "JOB" ||
         swipe.card.status === "DELETED") {
       throw new ApiError(404, "NOT_FOUND", "The interested candidate could not be found");

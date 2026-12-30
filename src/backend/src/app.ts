@@ -61,6 +61,18 @@ export function buildApp(overrides?: Partial<AppDependencies>) {
   app.register(multipart, {
     limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 1, parts: 2 },
   });
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
+    try {
+      const json = body && (body as string).trim().length > 0 ? JSON.parse(body as string) : {};
+      done(null, json);
+    } catch (err: any) {
+      err.statusCode = 400;
+      done(err, undefined);
+    }
+  });
+  app.addContentTypeParser('*', (_req, _payload, done) => {
+    done(null, null);
+  });
   app.register(async (instance) => healthRoutes(instance, {
     prisma,
     matchingUrl: config.matchingUrl,

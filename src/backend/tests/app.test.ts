@@ -56,3 +56,16 @@ describe("backend foundation", () => {
     });
   });
 });
+
+describe("password hashing and case sensitivity", () => {
+  it("strictly enforces password case sensitivity", async () => {
+    const { hashPassword, verifyPassword } = await import("../src/password.js");
+    const rawPassword = "ExamplePass123";
+    const hash = await hashPassword(rawPassword);
+
+    expect(await verifyPassword("ExamplePass123", hash)).toBe(true);
+    expect(await verifyPassword("examplepass123", hash)).toBe(false);
+    expect(await verifyPassword("EXAMPLEPASS123", hash)).toBe(false);
+    expect(await verifyPassword("ExamplePass124", hash)).toBe(false);
+  });
+});

@@ -7,7 +7,6 @@
 # Dependencies and build output
 node_modules/
 dist/
-src/backend/src/generated/
 build/
 .expo/
 .turbo/
@@ -40,3 +39,6 @@ yarn-error.log*
 
 # Local reference documents; committed project documentation remains under docs/
 *.pdf
+
+# Generated Prisma client
+src/backend/src/generated/

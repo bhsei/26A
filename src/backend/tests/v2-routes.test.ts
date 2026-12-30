@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app.js";
 import { signUserToken } from "../src/auth.js";
 import type { AppConfig } from "../src/config.js";
-import type { PrismaClient } from "../src/generated/prisma/client.js";
+import type { PrismaClient } from "../node_modules/.generated/prisma/client.js";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -64,8 +64,9 @@ function harness(
       count: vi.fn().mockResolvedValue(1),
       delete: vi.fn().mockResolvedValue({}),
     },
-    swipe: { findUnique: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
-    swipeDecision: { upsert: vi.fn() },
+    swipe: { findUnique: vi.fn(), findMany: vi.fn().mockResolvedValue([]), deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+    swipeDecision: { upsert: vi.fn(), deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+    candidateProfile: { findUnique: vi.fn().mockResolvedValue(null), delete: vi.fn().mockResolvedValue({}) },
     match: {
       findUnique: vi.fn(),
       findMany: vi.fn().mockResolvedValue([]),
@@ -97,7 +98,7 @@ function harness(
     report: { create: vi.fn(), deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
     invitationCode: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
     company: { create: vi.fn(), findUniqueOrThrow: vi.fn() },
-    candidateProfile: { findUnique: vi.fn() },
+    candidateProfile: { findUnique: vi.fn().mockResolvedValue(null), delete: vi.fn().mockResolvedValue({}) },
     $transaction: vi.fn(async (callback: (tx: Record<string, any>) => Promise<unknown>) => callback(db)),
     ...overrides,
   };
@@ -128,13 +129,18 @@ describe("V2 recruiter and match routes", () => {
     apps.length = 0;
   });
 
-  it("records independent recruiter decisions and creates one match per accepting recruiter", async () => {
+  it("allows only the owning recruiter to decide on an interested candidate", async () => {
     const swipe = {
       id: "bfe45bc8-cc54-42d2-a546-c6a1a0fb1816",
       candidateId: "c7d1e511-c6a0-4b2c-a11b-4ee8fbb72e14",
       cardId: "15099b6d-04f3-4f69-8e24-39414e4cf631",
       action: "LIKE",
-      card: { companyId: recruiterOne.companyId, kind: "JOB", status: "PUBLISHED" },
+      card: {
+        companyId: recruiterOne.companyId,
+        createdById: recruiterOne.id,
+        kind: "JOB",
+        status: "PUBLISHED",
+      },
     };
     const { app, db } = harness();
     apps.push(app);
@@ -149,21 +155,24 @@ describe("V2 recruiter and match routes", () => {
       createdAt: new Date("2026-12-15T12:00:00.000Z"),
     }));
 
-    for (const recruiter of [recruiterOne, recruiterTwo]) {
-      const response = await app.inject({
-        method: "POST",
-        url: `/recruiter/interested/${swipe.id}/decision`,
-        headers: await authHeader(recruiter),
-        payload: { decision: "ACCEPT" },
-      });
-      expect(response.statusCode).toBe(200);
-      expect(response.json().match.recruiterId).toBe(recruiter.id);
-    }
+    const ownerResponse = await app.inject({
+      method: "POST",
+      url: `/recruiter/interested/${swipe.id}/decision`,
+      headers: await authHeader(recruiterOne),
+      payload: { decision: "ACCEPT" },
+    });
+    expect(ownerResponse.statusCode).toBe(200);
+    expect(ownerResponse.json().match.recruiterId).toBe(recruiterOne.id);
 
-    const decidedFor = db.swipeDecision.upsert.mock.calls.map(([args]: [{ create: { recruiterId: string } }]) =>
-      args.create.recruiterId);
-    expect(decidedFor).toEqual([recruiterOne.id, recruiterTwo.id]);
-    expect(db.match.upsert).toHaveBeenCalledTimes(2);
+    const otherResponse = await app.inject({
+      method: "POST",
+      url: `/recruiter/interested/${swipe.id}/decision`,
+      headers: await authHeader(recruiterTwo),
+      payload: { decision: "ACCEPT" },
+    });
+    expect(otherResponse.statusCode).toBe(404);
+    expect(db.swipeDecision.upsert).toHaveBeenCalledTimes(1);
+    expect(db.match.upsert).toHaveBeenCalledTimes(1);
   });
 
   it("answers a decision that lost a concurrent insert race with 200 or 409, not 500", async () => {
@@ -172,7 +181,12 @@ describe("V2 recruiter and match routes", () => {
       candidateId: candidate.id,
       cardId: "15099b6d-04f3-4f69-8e24-39414e4cf631",
       action: "LIKE",
-      card: { companyId: recruiterOne.companyId, kind: "JOB", status: "PUBLISHED" },
+      card: {
+        companyId: recruiterOne.companyId,
+        createdById: recruiterOne.id,
+        kind: "JOB",
+        status: "PUBLISHED",
+      },
     };
     const uniqueViolation = Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
     const { app, db } = harness();
@@ -273,7 +287,10 @@ describe("V2 recruiter and match routes", () => {
       notifications: [{ cardId: "15099b6d-04f3-4f69-8e24-39414e4cf631", newLikes: 2 }],
     });
     expect(db.swipe.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ decisions: { none: { recruiterId: recruiterOne.id } } }),
+      where: expect.objectContaining({
+        card: expect.objectContaining({ createdById: recruiterOne.id }),
+        decisions: { none: { recruiterId: recruiterOne.id } },
+      }),
     }));
     expect(db.user.update).toHaveBeenCalledWith(expect.objectContaining({
       data: { interestsSeenAt: expect.any(Date) },
@@ -307,6 +324,43 @@ describe("V2 recruiter and match routes", () => {
     expect(response.statusCode).toBe(200);
     expect(response.json().swipes[0].candidateDisplayName).toBe("Candidate");
     expect(response.body).not.toContain(candidate.email);
+    expect(db.card.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { createdById: recruiterOne.id, kind: "JOB", status: { not: "DELETED" } },
+    }));
+  });
+
+  it("scopes GET /recruiter/cards strictly to the authenticated recruiter", async () => {
+    const { app, db } = harness();
+    apps.push(app);
+    db.card.findMany.mockResolvedValue([]);
+
+    const response = await app.inject({
+      method: "GET",
+      url: "/recruiter/cards",
+      headers: await authHeader(recruiterOne),
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ cards: [] });
+    expect(db.card.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { createdById: recruiterOne.id, status: { not: "DELETED" } },
+    }));
+  });
+
+  it("returns empty interested list without querying swipes when recruiter has no cards", async () => {
+    const { app, db } = harness();
+    apps.push(app);
+    db.card.findMany.mockResolvedValue([]);
+
+    const response = await app.inject({
+      method: "GET",
+      url: "/recruiter/interested",
+      headers: await authHeader(recruiterOne),
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ swipes: [] });
+    expect(db.swipe.findMany).not.toHaveBeenCalled();
   });
 
   it("creates and joins a company with a single-use invitation", async () => {
@@ -390,6 +444,9 @@ describe("V2 recruiter and match routes", () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ cardId, status: "PUBLISHED" });
+    expect(db.card.findFirst).toHaveBeenCalledWith({
+      where: { id: cardId, createdById: recruiterOne.id },
+    });
     expect(db.card.update).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: cardId },
       data: expect.objectContaining({ status: "PUBLISHED" }),
@@ -547,5 +604,127 @@ describe("V2 recruiter and match routes", () => {
     await app.close();
     apps.splice(apps.indexOf(app), 1);
     await rm(storagePath, { recursive: true, force: true });
+  });
+
+  it("returns full activity counts from GET /candidate/feed", async () => {
+    const { app, db } = harness({
+      candidateProfile: {
+        findUnique: vi.fn().mockResolvedValue({
+          userId: candidate.id,
+          educationLevel: "MASTER",
+          cvStorageKey: "cv-123.pdf",
+          tags: [],
+        }),
+      },
+      card: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: "15099b6d-04f3-4f69-8e24-39414e4cf631",
+            kind: "JOB",
+            status: "PUBLISHED",
+            title: "Android Engineer",
+            description: "Build apps",
+            location: "Berlin",
+            contractType: "FULL_TIME",
+            salaryMin: 70000,
+            salaryMax: 90000,
+            perks: ["Remote"],
+            createdAt: new Date("2026-12-28T10:00:00.000Z"),
+            publishedAt: new Date("2026-12-28T10:00:00.000Z"),
+            company: { name: "Example Co", sector: "Technology" },
+            tags: [{ tag: { slug: "kotlin" } }],
+          },
+        ]),
+        count: vi.fn().mockResolvedValue(35),
+      },
+      swipe: {
+        findUnique: vi.fn(),
+        findMany: vi.fn().mockResolvedValue([]),
+        count: vi.fn()
+          .mockResolvedValueOnce(6)
+          .mockResolvedValueOnce(2),
+      },
+    }, [candidate]);
+    apps.push(app);
+
+    const response = await app.inject({
+      method: "GET",
+      url: "/candidate/feed",
+      headers: await authHeader(candidate),
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().activity).toEqual({
+      availableCount: 35,
+      likedCount: 6,
+      passedCount: 2,
+    });
+    expect(db.card.count).toHaveBeenCalledWith({
+      where: {
+        status: "PUBLISHED",
+        publishedAt: { not: null },
+        swipes: { none: { candidateId: candidate.id } },
+      },
+    });
+  });
+
+  it("returns normalized contractType and createdAt from PATCH /recruiter/cards/:cardId", async () => {
+    const cardId = "15099b6d-04f3-4f69-8e24-39414e4cf631";
+    const createdAt = new Date("2026-12-28T10:00:00.000Z");
+    const { app, db } = harness();
+    apps.push(app);
+    db.card.findFirst.mockResolvedValue({
+      id: cardId,
+      companyId: recruiterOne.companyId,
+      kind: "JOB",
+      status: "PUBLISHED",
+      title: "Old Title",
+      description: "Old desc",
+      location: "Berlin",
+      contractType: "FULL_TIME",
+      salaryMin: null,
+      salaryMax: null,
+      perks: [],
+      createdAt,
+      company: { name: "Example Co", sector: "Technology" },
+    });
+    db.cardTag.findMany
+      .mockResolvedValueOnce([{ tag: { slug: "kotlin" } }])
+      .mockResolvedValueOnce([{ tag: { slug: "kotlin" } }]);
+    db.card.findUniqueOrThrow = vi.fn().mockResolvedValue({
+      id: cardId,
+      companyId: recruiterOne.companyId,
+      kind: "JOB",
+      status: "PUBLISHED",
+      title: "New Title",
+      description: "New desc",
+      location: "Remote",
+      contractType: "PART_TIME",
+      salaryMin: null,
+      salaryMax: null,
+      perks: [],
+      createdAt,
+      company: { name: "Example Co", sector: "Technology" },
+    });
+
+    const response = await app.inject({
+      method: "PATCH",
+      url: `/recruiter/cards/${cardId}`,
+      headers: await authHeader(recruiterOne),
+      payload: {
+        title: "New Title",
+        description: "New desc",
+        location: "Remote",
+        contractType: "Part-time",
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().card).toMatchObject({
+      id: cardId,
+      title: "New Title",
+      contractType: "Part-time",
+      createdAt: createdAt.toISOString(),
+    });
   });
 });

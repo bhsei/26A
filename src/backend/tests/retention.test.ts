@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { PrismaClient } from "../src/generated/prisma/client.js";
+import type { PrismaClient } from "../node_modules/.generated/prisma/client.js";
 import { retentionCutoff, runRetentionCleanup } from "../src/retention.js";
 
 const now = new Date("2026-12-22T10:00:00.000Z");
@@ -13,6 +13,10 @@ function fakeDb() {
       count: vi.fn().mockResolvedValue(1),
       delete: vi.fn().mockResolvedValue({}),
     },
+    swipeDecision: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+    swipe: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+    candidateProfile: { findUnique: vi.fn().mockResolvedValue(null), delete: vi.fn().mockResolvedValue({}) },
+    invitationCode: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
     match: {
       findMany: vi.fn().mockResolvedValue([]),
       deleteMany: vi.fn().mockResolvedValue({ count: 0 }),

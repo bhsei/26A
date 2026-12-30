@@ -27,6 +27,18 @@ async function recruiterWithCompany(request: FastifyRequest, config: AppConfig, 
 export async function connectionRoutes(app: FastifyInstance, options: ConnectionRouteOptions): Promise<void> {
   const { config, prisma } = options;
 
+  app.get("/recruiter/company", async (request) => {
+    const user = await recruiterAccount(request, config, prisma);
+    if (!user.companyId) {
+      return { company: null };
+    }
+    const company = await prisma.company.findUnique({
+      where: { id: user.companyId },
+      select: { id: true, name: true, sector: true },
+    });
+    return { company };
+  });
+
   app.post("/recruiter/company", async (request, reply) => {
     const user = await recruiterAccount(request, config, prisma);
     if (user.companyId) throw new ApiError(409, "CONFLICT", "The recruiter already belongs to a company");
@@ -98,7 +110,7 @@ export async function connectionRoutes(app: FastifyInstance, options: Connection
       where: {
         action: "LIKE",
         createdAt: user.interestsSeenAt ? { gt: user.interestsSeenAt, lte: readAt } : { lte: readAt },
-        card: { companyId: user.companyId, kind: "JOB", status: { not: "DELETED" } },
+        card: { createdById: user.id, kind: "JOB", status: { not: "DELETED" } },
         decisions: { none: { recruiterId: user.id } },
       },
       include: { card: { select: { title: true } } },

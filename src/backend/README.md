@@ -79,7 +79,7 @@ local values; never reuse production credentials.
 | `npm run db:status` | Show which migrations are applied. |
 | `npm run db:reset` | **Destructive:** drop the local database and reapply all migrations. |
 | `npm run db:seed` | **Destructive:** empty every table and load synthetic demo data (see below). |
-| `npm run db:generate` | Regenerate the Prisma client in `src/generated/prisma` (not committed; compiled into `dist` by `npm run build`). |
+| `npm run db:generate` | Regenerate the Prisma client in `node_modules/.generated/prisma` (not committed). |
 | `npm run db:validate` | Validate `prisma/schema.prisma`. |
 | `npm run dev` | Start the Fastify server with file watching. |
 | `npm run build` | Compile TypeScript to `dist/`. |

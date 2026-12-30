@@ -40,15 +40,25 @@ export async function chatRoutes(app: FastifyInstance, options: ChatRouteOptions
       throw new ApiError(422, "VALIDATION_ERROR", "limit must be a whole number from 1 to 100");
     }
     let before: Date | undefined;
+    let beforeId: string | undefined;
     if (query.before !== undefined) {
-      before = new Date(query.before);
+      const [timestamp, id, ...extra] = query.before.split("|");
+      if (extra.length || (id !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id))) {
+        throw new ApiError(422, "VALIDATION_ERROR", "Invalid message cursor");
+      }
+      beforeId = id;
+      before = new Date(timestamp);
       if (Number.isNaN(before.getTime())) throw new ApiError(422, "VALIDATION_ERROR", "before must be a valid timestamp");
     }
     const messages = await prisma.message.findMany({
-      where: { matchId, ...(before ? { createdAt: { lt: before } } : {}) },
-      orderBy: { createdAt: "desc" },
-      take: limitValue,
+      where: { matchId, ...(before ? (beforeId
+        ? { OR: [{ createdAt: { lt: before } }, { createdAt: before, id: { lt: beforeId } }] }
+        : { createdAt: { lt: before } }) : {}) },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: limitValue + 1,
     });
+    const hasMore = messages.length > limitValue;
+    if (hasMore) messages.pop();
     return {
       messages: messages.reverse().map((message) => ({
         id: message.id,
@@ -56,7 +66,7 @@ export async function chatRoutes(app: FastifyInstance, options: ChatRouteOptions
         body: message.body,
         createdAt: message.createdAt.toISOString(),
       })),
-      nextCursor: messages.length === limitValue ? messages[0]?.createdAt.toISOString() ?? null : null,
+      nextCursor: hasMore && messages[0] ? `${messages[0].createdAt.toISOString()}|${messages[0].id}` : null,
     };
   });
 

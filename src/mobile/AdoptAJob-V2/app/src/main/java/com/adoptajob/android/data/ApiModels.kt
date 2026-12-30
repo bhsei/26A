@@ -21,14 +21,22 @@ data class RegisterRequest(
     val companyName: String? = null,
     val companySector: String? = null
 )
+data class ForgotPasswordRequest(val email: String)
+data class ForgotPasswordResponse(val message: String, val devCode: String? = null)
+data class ResetPasswordRequest(val email: String, val code: String, val newPassword: String)
+data class GenericMessageResponse(val message: String)
+
 data class CandidateProfile(
+    val userId: String? = null,
     val displayName: String,
     val desiredRoles: String,
     val skills: List<String>,
     val educationLevel: String,
     val experienceYears: String,
     val preferredLocations: String,
-    val contractType: String
+    val contractType: String,
+    val cvAvailable: Boolean = false,
+    val cvSizeBytes: Int? = null
 )
 data class CandidateProfileResponse(val profile: CandidateProfile)
 data class CandidateProfileInput(
@@ -69,7 +77,8 @@ data class JobCardInput(
     val salaryRange: String? = null,
     val perks: String? = null
 )
-data class FeedResponse(val cards: List<JobCard>)
+data class FeedActivity(val availableCount: Int, val likedCount: Int, val passedCount: Int)
+data class FeedResponse(val cards: List<JobCard>, val activity: FeedActivity? = null)
 data class JobCardsResponse(val cards: List<JobCard>)
 data class JobCardResponse(val card: JobCard)
 data class SwipeRequest(val cardId: String, val action: String)
@@ -78,6 +87,7 @@ data class InterestedSwipe(
     val candidateDisplayName: String,
     val candidateSkills: List<String>,
     val cardId: String,
+    val cardTitle: String = "",
     val createdAt: String
 )
 data class InterestedResponse(val swipes: List<InterestedSwipe>)

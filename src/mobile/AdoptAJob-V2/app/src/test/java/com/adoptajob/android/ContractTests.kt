@@ -38,4 +38,40 @@ class ContractTests {
         val json = gson.toJson(SwipeRequest("card_001", "LIKE"))
         assertEquals("{\"cardId\":\"card_001\",\"action\":\"LIKE\"}", json)
     }
+
+    @Test
+    fun feedResponseDeserializesActivityCounts() {
+        val json = """
+            {
+              "cards": [
+                {
+                  "id": "11111111-1111-4111-8111-111111111111",
+                  "kind": "JOB",
+                  "companyName": "AdoptAJob Systems",
+                  "sector": "Software",
+                  "title": "Android Engineer",
+                  "description": "Build Compose UIs.",
+                  "location": "Berlin",
+                  "contractType": "Full-time",
+                  "tags": ["kotlin", "compose"],
+                  "status": "PUBLISHED",
+                  "published": true,
+                  "createdAt": "2026-12-28T12:00:00.000Z"
+                }
+              ],
+              "activity": {
+                "availableCount": 35,
+                "likedCount": 4,
+                "passedCount": 2
+              }
+            }
+        """.trimIndent()
+        val parsed = gson.fromJson(json, com.adoptajob.android.data.FeedResponse::class.java)
+        assertEquals(1, parsed.cards.size)
+        assertEquals(35, parsed.activity?.availableCount)
+        assertEquals(4, parsed.activity?.likedCount)
+        assertEquals(2, parsed.activity?.passedCount)
+        assertEquals("PUBLISHED", parsed.cards.first().status)
+        assertEquals("Full-time", parsed.cards.first().contractType)
+    }
 }
