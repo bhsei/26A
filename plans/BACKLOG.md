@@ -50,7 +50,7 @@ decided, but its cleanup process and exemptions are not.
 | 01 - Repository skeleton | Done | Repository structure, ignore rules and placeholders are committed. |
 | 02 - Root README | Done | `README.md` is committed and points to the current project records. |
 | 03 - Contribution workflow | Done | `CONTRIBUTING.md` and the pull-request template are committed. |
-| 04 - Project plan and Gantt | Not started | `plans/PROJECT_PLAN.md` is absent; create it with M1-M3 dates and M4-M7 TBD. |
+| 04 - Project plan and Gantt | Done | `plans/PROJECT_PLAN.md` records the as-executed W3-W15 schedule with a Gantt chart (`plans/gantt.png`). |
 | 05 - Architecture and OpenAPI skeleton | Partial | OpenAPI v2 lints; reconcile the dated SAD v1.6 review draft with the selected V2 SHA and current runtime. |
 | 06 - Database schema, migration and Compose | Implemented; live migration pending | Prisma schema, V2 migrations and services are present; apply them to a clean disposable database. |
 | 07 - Backend scaffold and routes | Implemented; live E2E pending | Fastify foundation and V2 routes/tests are present; follow `tests/manual/MANUAL_V2_TEST.md`. |
